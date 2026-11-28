@@ -37,7 +37,7 @@ bc.objectives = {
 	{"hatchet", "Make a hatchet", "Rock, stick and cordage. Chop a tree to fell it, then chop the fallen trunk for logs."},
 	{"fish", "Catch a fish", "Carve a hook, tie a pole, cast onto water and strike when the float dips."},
 	{"trap", "Snare a rabbit", "Set snares on open ground well away from camp and check them next morning."},
-	{"hunt", "Bring down an animal", "Stalk low and slow with the wind in your face. A spear or a bow does the rest."},
+	{"hunt", "Bring down an animal", "Look for fresh prints or crouch and listen for movement. Bring a sharp stone to cut the meat."},
 	{"clothing", "Make something warm to wear", "Dry hides on a rack, then stitch them with cordage."},
 	{"day3", "Survive three days"},
 	{"day10", "Survive ten days"},
@@ -116,7 +116,7 @@ local HINTS = {
 	tired = "You are tired. Four handfuls of dry grass or leaves and two sticks make bedding. Put it in a warm spot and right-click to sleep.",
 	night = "Night is coming and it will get colder. A fire and a shelter are what get people through the dark.",
 	hot = "You are overheating. Cool off in a sealed shelter or in the shade. Rest, take off warm clothing and drink.",
-	heavy = "Your pack is heavy. Over 20 kg slows you and costs extra energy. Store things at camp in a basket.",
+	heavy = "Your pack is heavy. Over 20 kg slows you and costs extra energy. Leave gear in a basket and outdoor provisions in a stone food cache.",
 	raw_water = "That water was untreated. It may be fine; it may not. Still water is riskier than a running river.",
 	fire_lay = "To light a fire lay, hold a bow drill and punch the lay. You need tinder in your pack: dry grass, birch bark or beard lichen.",
 	fire_fail = "Fire by friction fails often at first. It gets easier with practice; better tinder and shelter from wind help.",
@@ -150,6 +150,7 @@ local FIRST_FIND = {
 	["bc:yarrow"] = "Yarrow. The crushed leaves have a sharp, clean smell.",
 	["bc:bark"] = "Birch bark. Papery and oily.",
 	["bc:hide_raw"] = "A raw hide. It will rot unless it is dried on a rack.",
+	["bc:bow"] = "Stand still while sneaking to listen for game. Bring arrows and a sharp stone for the meat.",
 	["bc:acorn"] = "Acorns. Plentiful, but they taste of tannin.",
 	["bc:charcoal"] = "Charcoal from the fire. Light, clean-burning fuel.",
 }
@@ -290,19 +291,21 @@ Through ice, chop a hole with a hatchet first.]]},
 	{"Hunting", [[
 <big><b>Hunting</b></big>
 
-Meat is the food that actually sustains you. Getting it is a skill.
+Look along the edge of woods and open ground. Deer and rabbits move most around dawn and dusk. Grouse are easier to find by day.
 
-Animals notice movement, noise and scent. <b>Sneak</b> and they notice you from less than half as far. Sprint and the whole wood knows. Stand still and you fade.
+<b>Sneak and stand still</b> for a few seconds. Hoofsteps or a rustle can give away a moving animal in the brush. Wind and rain shorten earshot. Right-click prints to read their age and direction. Fresh walking tracks are worth following.
 
-A <b>thrown rock</b> will take a grouse. Right-click to throw a <b>spear</b> or left-click to shoot a <b>bow</b>. Find both the bow and arrows in the Crafting tab under Hunting. One stick makes six arrows.
+Keep the wind in your face. If an animal turns and watches, you have a moment before it bolts. Rushing it can send it running at once.
+
+For a first meal, carry three rocks. Craft two into a <b>sharp stone</b> and left-click to throw the third at a nearby grouse. A rabbit takes a spear or an arrow in one hit. Right-click to throw a spear, or left-click to shoot a bow. The Crafting tab lists both the bow and arrows under Hunting.
 
 An animal wounded by an arrow or spear bleeds until it goes down. Look for red drops beside the tracks. Right-click them to read which way it went, even over bare stone. If an arrow misses, you can pick it up where it lands.
 
-Right-click the carcass with a knife or sharp stone. The first cut returns meat and any arrows. Keep cutting for hide and the rest.
+Right-click the carcass with a knife or sharp stone. The first cut returns meat and any arrows. A grouse gives one portion, a rabbit two and a deer ten. Cook each portion over a fire for 500 kcal. After a successful hunt, try another stretch of woods. Small game returns after a few hours. Deer take about half a day.
 
-<b>Wolves</b> hunt at night, and by day if you are weak or smell of fresh meat. <b>Bears</b> want to be left alone: give them room.
+<b>Wolves</b> hunt at night, and by day if you are weak or smell of fresh meat. <b>Bears</b> are more active in autumn and seldom seen in winter. Give them room.
 
-Raw meat spoils. Cook it, dry it on a rack, or let the cold keep it.]]},
+For a return trip, build a <b>stone food cache</b> from a woven basket and three rocks. A scavenger can take a portion from an unattended outdoor basket. Tooth marks on the rim tell you what went missing. An awake camper nearby or a closed shelter protects an open basket. Food in a cache still spoils. Dry meat on a rack for longer storage.]]},
 	{"Injury and illness", [[
 <big><b>Injury and illness</b></big>
 

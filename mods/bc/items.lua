@@ -16,7 +16,7 @@ end
 -- ---------------------------------------------------------------------
 item("stick", "Stick", 0.3, {groups = {stick = 1, bc_fuel = 1}, _bc_fuel = 0.35})
 item("rock", "Rock\nLeft-click to throw.", 1.2, {
-	on_use = function(stack, user) return bc.hunt.throw(stack, user, {damage = 2, speed = 20, drop = 1}) end,
+	on_use = function(stack, user) return bc.hunt.throw(stack, user, {damage = 2, speed = 20, aim_range = 7, drop = 1}) end,
 })
 item("flint", "Flint", 0.3)
 item("pyrite", "Pyrite Nodule", 0.3)
@@ -94,7 +94,7 @@ tool("pick_antler", "Antler Pick\nPries rock apart.", 1.4, {
 
 local function spear(name, desc, dmg, thrown)
 	local function throw(stack, user)
-		return bc.hunt.throw(stack, user, {damage = thrown, speed = 24, drop = 1, wear = 65535 / 40})
+		return bc.hunt.throw(stack, user, {damage = thrown, speed = 24, aim_range = 10, drop = 1, wear = 65535 / 40})
 	end
 	tool(name, desc .. "\nRight-click to throw.", 1.0, {
 		full_punch_interval = 1.2, max_drop_level = 0,

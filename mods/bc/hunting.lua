@@ -3,6 +3,7 @@ local sim = bc.sim
 bc.hunt = {}
 
 local PVP = core.settings:get_bool("enable_pvp", false)
+local GRAVITY = 9.81
 
 -- ---------------------------------------------------------------------
 -- Projectiles: rocks, spears, arrows
@@ -64,7 +65,7 @@ core.register_entity("bc:projectile", {
 	end,
 })
 
-local function launch(user, item, opts)
+local function launch(user, item, opts, drop_stack)
 	local pos = user:get_pos()
 	pos.y = pos.y + (user:get_properties().eye_height or 1.6) - 0.1
 	local dir = user:get_look_dir()
@@ -76,10 +77,15 @@ local function launch(user, item, opts)
 	e.item = item
 	e.damage = opts.damage
 	e.drop = opts.drop
-	e.drop_stack = opts.drop_stack
+	e.drop_stack = drop_stack
 	obj:set_properties({wield_item = item})
-	obj:set_velocity(vector.multiply(dir, opts.speed))
-	obj:set_acceleration({x = 0, y = -9.81, z = 0})
+	-- The crosshair is set for a short field shot. Beyond that distance
+	-- the same gravity carries a miss to the ground.
+	local velocity = vector.multiply(dir, opts.speed)
+	local lift = GRAVITY * (opts.aim_range or 0) / (2 * opts.speed)
+	velocity.y = velocity.y + lift * (1 - dir.y * dir.y)
+	obj:set_velocity(velocity)
+	obj:set_acceleration({x = 0, y = -GRAVITY, z = 0})
 	obj:set_yaw(user:get_look_horizontal())
 	return obj
 end
@@ -91,15 +97,17 @@ function bc.hunt.throw(stack, user, opts)
 	local now = core.get_us_time()
 	if st.throw_at and now - st.throw_at < 600000 then return stack end
 	st.throw_at = now
-	local thrown = stack:take_item(1)
+	local thrown = stack:peek_item(1)
 	if opts.wear then
 		thrown:add_wear(opts.wear)
 		if thrown:is_empty() then
+			stack:take_item()
 			bc.sound("bc_break", user, 0.6)
 			return stack
 		end
 	end
-	launch(user, thrown:get_name(), {damage = opts.damage, speed = opts.speed, drop = opts.drop, drop_stack = thrown})
+	if not launch(user, thrown:get_name(), opts, thrown) then return stack end
+	stack:take_item()
 	bc.sound("bc_woosh", user, 0.5)
 	bc.exert(user, 2, 0.03)
 	return stack
@@ -114,7 +122,7 @@ function bc.hunt.shoot(stack, user)
 		bc.toast(user, "You have no arrows.")
 		return stack
 	end
-	if not launch(user, "bc:arrow", {damage = 9, speed = 40, drop = 1}) then
+	if not launch(user, "bc:arrow", {damage = 9, speed = 40, aim_range = 15, drop = 1}) then
 		bc.give(user, "bc:arrow")
 		return stack
 	end
