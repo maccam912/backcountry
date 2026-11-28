@@ -132,12 +132,18 @@ local function inspect(self, player)
 	local stride = self.running and "Running " or "Heading "
 	local relative = relative_bearing(player, core.yaw_to_dir(self.data.yaw))
 	bc.toast(player, sign .. ". " .. edge .. ". " .. stride .. self.direction .. " (" .. relative .. ").")
-	if not bc.learn(player, "track_" .. self.animal) then return end
-	local notes = bc.state(player).p.notes
-	for animal in pairs(tracks) do
-		if not notes["track_" .. animal] then return end
+	if bc.learn(player, "track_" .. self.animal) then
+		local notes, all = bc.state(player).p.notes, true
+		for animal in pairs(tracks) do
+			if not notes["track_" .. animal] then all = false; break end
+		end
+		if all then bc.learn(player, "all_tracks") end
 	end
-	bc.learn(player, "all_tracks")
+	if self.animal == "deer" and bc.season() == "Winter"
+			and not bc.state(player).p.notes.winter_deer
+			and bc.wildlife_habitat(self.object:get_pos()).cover >= 0.4 then
+		bc.learn(player, "winter_deer")
+	end
 end
 
 core.register_entity("bc:trail_print", {

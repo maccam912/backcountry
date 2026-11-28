@@ -521,4 +521,18 @@ function sim.detect_multiplier(o)
 	return m
 end
 
+-- How strongly a species favors a spot's local habitat features (0..1 each).
+-- pref: {open, cover, browse, conifer, oak}
+-- habitat: {cover, browse, conifer, oak}
+function sim.habitat_weight(pref, habitat)
+	if not pref or not habitat then return 1 end
+	local cover = clamp(habitat.cover or 0, 0, 1)
+	local base = (pref.open or 1) * (1 - cover) + (pref.cover or 1) * cover
+	local bonus = 1
+		+ (pref.browse or 0) * clamp(habitat.browse or 0, 0, 1)
+		+ (pref.conifer or 0) * clamp(habitat.conifer or 0, 0, 1)
+		+ (pref.oak or 0) * clamp(habitat.oak or 0, 0, 1)
+	return math.max(0.05, base * bonus)
+end
+
 return sim

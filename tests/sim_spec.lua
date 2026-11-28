@@ -353,6 +353,19 @@ test("sneaking downwind gets you far closer to game than sprinting upwind", func
 	check(stalk < 0.4 and blunder > 1.7)
 end)
 
+test("seasonal habitat weights shift deer from open browse to sheltered winter cover", function()
+	local summer_pref = {open = 1.50, cover = 0.50, browse = 0.45}
+	local winter_pref = {open = 0.22, cover = 1.90, conifer = 0.35}
+	local clearing = {cover = 0, browse = 0.9, conifer = 0, oak = 0}
+	local woods = {cover = 0.9, browse = 0.4, conifer = 0, oak = 0.8}
+	local pines = {cover = 0.95, browse = 0.2, conifer = 0.9, oak = 0}
+	check(sim.habitat_weight(summer_pref, clearing) > sim.habitat_weight(summer_pref, woods) * 2)
+	check(sim.habitat_weight(winter_pref, woods) > sim.habitat_weight(winter_pref, clearing) * 5)
+	check(sim.habitat_weight(winter_pref, pines) > sim.habitat_weight(winter_pref, woods))
+	check(sim.habitat_weight(winter_pref, clearing) > 0.1, "winter open ground should not zero out deer")
+	check(sim.habitat_weight(nil, clearing) == 1 and sim.habitat_weight(winter_pref, nil) == 1)
+end)
+
 print("whole runs")
 -- A scripted survivor: a full "match" played through the rules with no engine.
 local function survivor(days, careful, seed)

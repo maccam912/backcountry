@@ -54,6 +54,71 @@ local function pick_yaw(pos, want, dist)
 	return want
 end
 
+local COVER_NODES = {"group:leaves", "bc:pine_tree", "bc:oak_tree", "bc:birch_tree"}
+local BROWSE_SOILS = {["bc:dirt_grass"] = true, ["bc:dirt_dry_grass"] = true}
+
+local function ground_at(x, z, y0)
+	for y = y0 + 16, y0 - 24, -1 do
+		local node = core.get_node_or_nil({x = x, y = y, z = z})
+		if not node then return nil end
+		local def = core.registered_nodes[node.name]
+		if def and def.liquidtype ~= "none" then return nil end
+		if def and def.walkable and core.get_item_group(node.name, "leaves") == 0 then
+			if core.get_item_group(node.name, "soil") == 0 and node.name ~= "bc:sand"
+					and node.name ~= "bc:snow_block" and node.name ~= "bc:gravel" then
+				return nil
+			end
+			local a1 = core.get_node_or_nil({x = x, y = y + 1, z = z})
+			local a2 = core.get_node_or_nil({x = x, y = y + 2, z = z})
+			local function clear(n)
+				local d = n and core.registered_nodes[n.name]
+				return d and not d.walkable and d.liquidtype == "none"
+			end
+			if clear(a1) and clear(a2) then return {x = x, y = y + 0.6, z = z} end
+			return nil
+		end
+	end
+end
+
+local function floor_at(pos)
+	local p = vector.round(pos)
+	local def = core.registered_nodes[core.get_node(p).name]
+	if def and def.walkable then return p end
+	return vector.offset(p, 0, -1, 0)
+end
+
+-- Local cover and forage around a ground position (0..1 each).
+-- Only living wild canopy and standing trees count as cover, not cabins.
+function bc.wildlife_habitat(pos)
+	local floor = floor_at(pos)
+	local cover_nodes, counts = core.find_nodes_in_area(
+		vector.offset(floor, -3, 1, -3), vector.offset(floor, 3, 10, 3), COVER_NODES)
+	local overhead = #core.find_nodes_in_area(
+		vector.offset(floor, 0, 1, 0), vector.offset(floor, 0, 11, 0), {"group:leaves"}) > 0
+		or #core.find_nodes_in_area(
+			vector.offset(floor, -1, 2, -1), vector.offset(floor, 1, 11, 1), {"group:leaves"}) >= 4
+	local pine = (counts["bc:pine_leaves"] or 0) + (counts["bc:pine_tree"] or 0)
+	local oak = (counts["bc:oak_leaves"] or 0) + (counts["bc:oak_tree"] or 0)
+	local cover = sim.clamp((#cover_nodes + pine * 0.25) / 44, 0, 1)
+	if overhead then cover = math.max(cover, 0.7) end
+	local flora = #core.find_nodes_in_area(
+		vector.offset(floor, -4, -1, -4), vector.offset(floor, 4, 2, 4), {"group:flora"})
+	local grass = BROWSE_SOILS[core.get_node(floor).name] and 0.35 or 0
+	return {
+		cover = cover,
+		browse = sim.clamp(grass + flora / 12, 0, 1),
+		conifer = sim.clamp(pine / 24, 0, 1),
+		oak = sim.clamp(oak / 24, 0, 1),
+	}
+end
+
+function bc.wildlife_habitat_weight(def, pos_or_hab, season)
+	local pref = def.seasonal_habitat and def.seasonal_habitat[season or bc.season()]
+	if not pref then return 1 end
+	local hab = pos_or_hab.cover ~= nil and pos_or_hab or bc.wildlife_habitat(pos_or_hab)
+	return sim.habitat_weight(pref, hab)
+end
+
 -- Does this animal notice that player? Returns noticed, by_scent_alone.
 local function perceives(def, pos, player, dist)
 	local st = bc.state(player)
@@ -217,16 +282,48 @@ function bc.wildlife_activity(def, tod, season)
 	return activity * (def.seasons and def.seasons[season] or 1)
 end
 
+local function pick_wander_yaw(def, pos, season)
+	local pref = def.seasonal_habitat and def.seasonal_habitat[season]
+	if not pref then return pick_yaw(pos, math.random() * math.pi * 2, 2) end
+	local base = math.random() * math.pi * 2
+	local choices, total = {}, 0
+	for i = 0, 3 do
+		local yaw = base + i * (math.pi / 2)
+		if ahead_ok(pos, yaw, 2.5) then
+			local d = yaw_dir(yaw)
+			local gx = math.floor(pos.x + d.x * 7 + 0.5)
+			local gz = math.floor(pos.z + d.z * 7 + 0.5)
+			local target = ground_at(gx, gz, math.floor(pos.y))
+			local weight = 0.2
+			if target and math.abs(target.y - pos.y) <= 4 then
+				weight = bc.wildlife_habitat_weight(def, target, season)
+			elseif not target and ahead_ok(pos, yaw, 5) then
+				weight = bc.wildlife_habitat_weight(def, {x = gx, y = pos.y, z = gz}, season)
+			end
+			choices[#choices + 1] = {yaw = yaw, weight = weight}
+			total = total + weight
+		end
+	end
+	if #choices == 0 then return pick_yaw(pos, base, 2) end
+	local r = math.random() * total
+	for _, choice in ipairs(choices) do
+		r = r - choice.weight
+		if r <= 0 then return choice.yaw end
+	end
+	return choices[#choices].yaw
+end
+
 local function wander(self, pos)
 	self.timer = (self.timer or 0) - 0.45
 	if self.timer > 0 then return end
+	local season = bc.season()
 	if self.state == "walk" then
 		self.state, self.speed = "idle", 0
-		local activity = bc.wildlife_activity(self.def, core.get_timeofday(), bc.season())
+		local activity = bc.wildlife_activity(self.def, core.get_timeofday(), season)
 		self.timer = (2 + math.random() * 5) / activity
 	else
 		self.state = "walk"
-		self.yaw = pick_yaw(pos, math.random() * math.pi * 2, 2)
+		self.yaw = pick_wander_yaw(self.def, pos, season)
 		self.speed = self.def.walk
 		self.timer = 2 + math.random() * 4
 	end
@@ -278,7 +375,14 @@ local function brain(self, def, pos)
 
 	if not def.predator then
 		if noticed then
-			if dist <= def.spook or bc.state(player).sprinting or (self.state == "alert" and now >= self.alert_until) then
+			local st = bc.state(player)
+			if def.name == "deer" and bc.season() == "Winter"
+					and st and not st.p.notes.winter_deer
+					and bc.clear_line(vector.offset(pos, 0, def.box[5] * 0.8, 0), vector.offset(ppos, 0, 1.3, 0))
+					and bc.wildlife_habitat(pos).cover >= 0.4 then
+				bc.learn(player, "winter_deer")
+			end
+			if dist <= def.spook or st.sprinting or (self.state == "alert" and now >= self.alert_until) then
 				if by_scent and player:get_player_control().sneak then bc.learn(player, "wind_scent") end
 				flee_from(self, pos, ppos, def.escape + math.random() * 0.8)
 			else
@@ -295,10 +399,11 @@ local function brain(self, def, pos)
 	end
 
 	-- predators
+	local season = bc.season()
 	if not noticed and not self.provoked then
 		if self.state == "chase" or self.state == "wary" then self.state, self.timer = "idle", 0 end
 		wander(self, pos)
-		if def.howl and bc.is_night() and math.random() < 0.006 then
+		if def.howl and bc.is_night() and math.random() < (season == "Winter" and 0.012 or 0.006) then
 			bc.sound("bc_howl", pos, 1.0, {max_hear_distance = 90})
 		end
 		return
@@ -307,11 +412,13 @@ local function brain(self, def, pos)
 	local st = bc.state(player)
 	local toward = core.dir_to_yaw(vector.direction(pos, {x = ppos.x, y = pos.y, z = ppos.z}))
 	local deterred = (st.clim.near_fire or player:get_wielded_item():get_name() == "bc:torch") and not def.fearless
-	local bold
+	local bold, winter_press
 	if def.territorial then
 		bold = dist < def.territorial or self.provoked
 	else
-		bold = bc.is_night() or st.v.condition < 50 or st.scent or self.provoked or dist < 5 or st.sleeping
+		local ordinary = bc.is_night() or st.v.condition < 50 or st.scent or self.provoked or dist < 5 or st.sleeping
+		winter_press = season == "Winter" and not ordinary and (dist < 11 or st.v.condition < 70)
+		bold = ordinary or winter_press
 	end
 
 	if self.hp < def.hp * 0.4 then
@@ -325,7 +432,10 @@ local function brain(self, def, pos)
 		else
 			self.yaw, self.speed = toward, 0
 		end
-		if def.name == "wolf" then bc.learn(player, "fire_wolves") end
+		if def.name == "wolf" then
+			bc.learn(player, "fire_wolves")
+			if winter_press then bc.learn(player, "winter_wolves") end
+		end
 	elseif bold then
 		self.state = "chase"
 		self.yaw = toward
@@ -337,6 +447,7 @@ local function brain(self, def, pos)
 		else
 			self.speed = def.run
 		end
+		if def.name == "wolf" and winter_press then bc.learn(player, "winter_wolves") end
 		bc.hint(player, "predator")
 	else
 		-- watching from a distance
@@ -556,6 +667,13 @@ end
 register_animal("rabbit", {
 	label = "Rabbit", hp = 4, walk = 1.2, run = 6.5, sight = 14,
 	spook = 3.5, watch = 2.3, escape = 1.8, crepuscular = true,
+	seasons = {Spring = 1.2, Summer = 1.1, Autumn = 1.0, Winter = 0.75},
+	seasonal_habitat = {
+		Spring = {open = 1.35, cover = 0.70, browse = 0.35},
+		Summer = {open = 1.30, cover = 0.75, browse = 0.35},
+		Autumn = {open = 1.00, cover = 1.05, browse = 0.20},
+		Winter = {open = 0.45, cover = 1.55},
+	},
 	recovery = 4,
 	box = {-0.2, 0, -0.2, 0.2, 0.4, 0.2},
 	target_box = {-0.17, 0, -0.27, 0.17, 0.50, 0.27},
@@ -566,6 +684,13 @@ register_animal("rabbit", {
 register_animal("grouse", {
 	label = "Grouse", hp = 2, walk = 1.0, run = 5.5, sight = 9, flush = 6,
 	spook = 2.5, watch = 3.2, escape = 1.6, night = 0.35,
+	seasons = {Spring = 1.25, Summer = 1.0, Autumn = 1.0, Winter = 1.15},
+	seasonal_habitat = {
+		Spring = {open = 1.05, cover = 1.10, browse = 0.20},
+		Summer = {open = 1.10, cover = 1.00, browse = 0.25},
+		Autumn = {open = 0.85, cover = 1.20, browse = 0.20},
+		Winter = {open = 0.55, cover = 1.45, conifer = 0.30},
+	},
 	recovery = 4,
 	box = {-0.15, 0, -0.15, 0.15, 0.35, 0.15},
 	target_box = {-0.15, 0, -0.26, 0.15, 0.39, 0.25},
@@ -576,6 +701,14 @@ register_animal("grouse", {
 register_animal("deer", {
 	label = "Deer", hp = 22, walk = 1.3, run = 8.5, sight = 22,
 	spook = 6, watch = 2.6, escape = 3.3, crepuscular = true,
+	seasons = {Spring = 1.0, Summer = 1.0, Autumn = 1.2, Winter = 0.95},
+	seasonal_habitat = {
+		Spring = {open = 1.55, cover = 0.45, browse = 0.45},
+		Summer = {open = 1.65, cover = 0.40, browse = 0.50},
+		Autumn = {open = 0.95, cover = 1.15, browse = 0.25, oak = 0.40},
+		Winter = {open = 0.18, cover = 2.00, conifer = 0.40},
+	},
+	winter_cover_group = {2, 3},
 	recovery = 12,
 	box = {-0.4, 0, -0.4, 0.4, 1.3, 0.4},
 	target_box = {-0.27, 0, -0.63, 0.27, 1.54, 0.92},
@@ -585,6 +718,10 @@ register_animal("deer", {
 })
 register_animal("wolf", {
 	label = "Wolf", hp = 18, walk = 1.6, run = 7.2, sight = 20, predator = true, howl = true,
+	seasons = {Spring = 0.9, Summer = 0.8, Autumn = 1.1, Winter = 1.45},
+	seasonal_habitat = {
+		Winter = {open = 0.8, cover = 1.3},
+	},
 	damage = 10, reach = 1.9, cooldown = 1.4, cause = "wolf",
 	box = {-0.33, 0, -0.33, 0.33, 0.85, 0.33},
 	target_box = {-0.23, 0, -0.76, 0.23, 0.96, 0.8},
@@ -595,6 +732,9 @@ register_animal("wolf", {
 register_animal("bear", {
 	label = "Bear", hp = 45, walk = 1.2, run = 7.0, sight = 12, predator = true, territorial = 7,
 	seasons = {Winter = 0.05, Autumn = 1.8},
+	seasonal_habitat = {
+		Autumn = {open = 0.8, cover = 1.2, browse = 0.3, oak = 0.3},
+	},
 	damage = 22, reach = 2.3, cooldown = 1.8, cause = "bear",
 	box = {-0.55, 0, -0.55, 0.55, 1.25, 0.55},
 	target_box = {-0.42, 0, -0.72, 0.42, 1.26, 1.08},
@@ -624,29 +764,6 @@ local function count_near(pos, radius)
 	return total, by
 end
 
-local function ground_at(x, z, y0)
-	for y = y0 + 16, y0 - 24, -1 do
-		local node = core.get_node_or_nil({x = x, y = y, z = z})
-		if not node then return nil end
-		local def = core.registered_nodes[node.name]
-		if def and def.liquidtype ~= "none" then return nil end
-		if def and def.walkable and core.get_item_group(node.name, "leaves") == 0 then
-			if core.get_item_group(node.name, "soil") == 0 and node.name ~= "bc:sand"
-					and node.name ~= "bc:snow_block" and node.name ~= "bc:gravel" then
-				return nil
-			end
-			local a1 = core.get_node_or_nil({x = x, y = y + 1, z = z})
-			local a2 = core.get_node_or_nil({x = x, y = y + 2, z = z})
-			local function clear(n)
-				local d = n and core.registered_nodes[n.name]
-				return d and not d.walkable and d.liquidtype == "none"
-			end
-			if clear(a1) and clear(a2) then return {x = x, y = y + 0.6, z = z} end
-			return nil
-		end
-	end
-end
-
 function bc.spawn_animal(name, pos)
 	return core.add_entity(pos, "bc:" .. name)
 end
@@ -666,29 +783,46 @@ local function out_of_view(spot, players)
 	return true
 end
 
-local function choose_species(spot, by, players)
+function bc.wildlife_spawn_weight(def, spot, tod, season, hab)
 	local biome = bc.biome_at(spot)
+	local base = def.biomes[biome]
+	if not base then return 0 end
+	season = season or bc.season()
+	return base * bc.wildlife_activity(def, tod or core.get_timeofday(), season)
+		* bc.wildlife_habitat_weight(def, hab or spot, season)
+end
+
+local function choose_encounter(spots, by, players)
 	local tod, season = core.get_timeofday(), bc.season()
-	-- In a shared camp, a second player's spawn roll also respects a new
-	-- arrival's two-day grace period.
-	local grace = false
-	for _, player in ipairs(players) do
-		local st = bc.state(player)
-		if st and bc.clock - st.p.born < 48 and vector.distance(player:get_pos(), spot) < 75 then grace = true end
-	end
 	local pool, sum = {}, 0
-	for name, def in pairs(bc.animals) do
-		if def.biomes[biome] and (by[name] or 0) < def.max and not (grace and def.predator) then
-			local weight = def.biomes[biome] * bc.wildlife_activity(def, tod, season)
-			pool[#pool + 1] = {def = def, weight = weight}
-			sum = sum + weight
+	for _, spot in ipairs(spots) do
+		local hab = bc.wildlife_habitat(spot)
+		-- In a shared camp, a second player's spawn roll also respects a new
+		-- arrival's two-day grace period.
+		local grace = false
+		for _, player in ipairs(players) do
+			local st = bc.state(player)
+			if st and bc.clock - st.p.born < 48 and vector.distance(player:get_pos(), spot) < 75 then grace = true end
+		end
+		for name, def in pairs(bc.animals) do
+			if (by[name] or 0) < def.max and not (grace and def.predator) then
+				local weight = bc.wildlife_spawn_weight(def, spot, tod, season, hab)
+				if weight > 0 then
+					pool[#pool + 1] = {def = def, spot = spot, hab = hab, weight = weight}
+					sum = sum + weight
+				end
+			end
 		end
 	end
-	table.sort(pool, function(a, b) return a.def.name < b.def.name end)
-	local r = math.random() * math.max(sum, 1.5)
+	table.sort(pool, function(a, b)
+		if a.def.name ~= b.def.name then return a.def.name < b.def.name end
+		if a.spot.x ~= b.spot.x then return a.spot.x < b.spot.x end
+		return a.spot.z < b.spot.z
+	end)
+	local r = math.random() * math.max(sum, 1.5 * #spots)
 	for _, entry in ipairs(pool) do
 		r = r - entry.weight
-		if r <= 0 then return entry.def end
+		if r <= 0 then return entry.def, entry.spot, entry.hab end
 	end
 end
 
@@ -697,24 +831,35 @@ function bc.populate_wildlife(player, players)
 	local total, by = count_near(ppos, 75)
 	local capacity = math.ceil(7 * DENSITY) - total
 	if capacity <= 0 then return end
-	-- A trunk, stream or visible clearing should not cost the whole
-	-- encounter. Retry terrain only; the species roll and caps run once.
-	for _ = 1, 4 do
+	-- Sample up to three distinct out-of-view spots so species settle in
+	-- seasonally suitable cover or clearings while keeping one encounter roll.
+	local spots = {}
+	for _ = 1, 6 do
 		local a, d = math.random() * math.pi * 2, 29 + math.random() * 19
 		local x, z = math.floor(ppos.x + math.cos(a) * d), math.floor(ppos.z + math.sin(a) * d)
 		local spot = ground_at(x, z, math.floor(ppos.y))
 		if spot and out_of_view(spot, players) then
-			local def = choose_species(spot, by, players)
-			if not def then return end
-			local count = math.min(math.random(def.group[1], def.group[2]), def.max - (by[def.name] or 0), capacity)
-			bc.spawn_animal(def.name, spot)
-			for i = 2, count do
-				local place = ground_at(spot.x + math.random(-3, 3), spot.z + math.random(-3, 3), math.floor(spot.y))
-				if place and not vector.equals(place, spot) and out_of_view(place, players) then
-					bc.spawn_animal(def.name, place)
-				end
+			local dup = false
+			for _, prev in ipairs(spots) do
+				if vector.equals(prev, spot) then dup = true; break end
 			end
-			return
+			if not dup then
+				spots[#spots + 1] = spot
+				if #spots >= 3 then break end
+			end
+		end
+	end
+	if #spots == 0 then return end
+	local def, spot, hab = choose_encounter(spots, by, players)
+	if not def then return end
+	local group = (bc.season() == "Winter" and def.winter_cover_group and hab.cover >= 0.5)
+		and def.winter_cover_group or def.group
+	local count = math.min(math.random(group[1], group[2]), def.max - (by[def.name] or 0), capacity)
+	bc.spawn_animal(def.name, spot)
+	for i = 2, count do
+		local place = ground_at(spot.x + math.random(-3, 3), spot.z + math.random(-3, 3), math.floor(spot.y))
+		if place and not vector.equals(place, spot) and out_of_view(place, players) then
+			bc.spawn_animal(def.name, place)
 		end
 	end
 end
