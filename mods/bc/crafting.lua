@@ -59,7 +59,10 @@ craft("pick_antler", "Tools", "bc:pick_antler", {"bc:antler", "bc:stick", "bc:co
 craft("bark", "Tools", "bc:bark 4", {"bc:birch_trunk", KNIFE},
 	{unlock = {"bc:birch_trunk"}, note = "Peel the papery bark from a birch log. It burns even when damp."})
 craft("basket", "Tools", "bc:basket", n("bc:grass", 6),
-	{note = "A woven basket to keep supplies in at camp."})
+	{note = "Twelve open slots for camp supplies. Unattended food can draw scavengers outdoors."})
+
+craft("food_cache", "Food and Water", "bc:food_cache", join("bc:basket", n("bc:rock", 3)),
+	{note = "Fit stones around a basket and cap it with a slab. Its six slots keep wildlife out. Food still spoils."})
 
 -- Fire ----------------------------------------------------------------
 craft("fire_lay", "Fire", "bc:campfire_unlit", n("bc:stick", 3),

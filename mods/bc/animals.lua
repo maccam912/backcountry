@@ -6,6 +6,21 @@ bc.animals = {}
 local DENSITY = tonumber(core.settings:get("bc_wildlife")) or 1.0
 local GRAVITY = {x = 0, y = -9.81, z = 0}
 local BLEED_PER_SECOND = 2
+local recent_hunts = core.deserialize(bc.storage:get_string("recent_hunts")) or {}
+
+-- A kill keeps its population slot during recovery, even after the carcass
+-- has been butchered or its mapblock has unloaded. Everyone shares the list.
+local function update_hunts(hunt)
+	local previous = #recent_hunts
+	for i = previous, 1, -1 do
+		if recent_hunts[i].until_hour <= bc.clock then table.remove(recent_hunts, i) end
+	end
+	if hunt then recent_hunts[#recent_hunts + 1] = hunt end
+	if hunt or previous ~= #recent_hunts then
+		bc.storage:set_string("recent_hunts", #recent_hunts > 0 and core.serialize(recent_hunts) or "")
+	end
+end
+update_hunts()
 
 local function yaw_dir(yaw) return {x = -math.sin(yaw), y = 0, z = math.cos(yaw)} end
 
@@ -14,8 +29,14 @@ local function ahead_ok(pos, yaw, dist)
 	local d = yaw_dir(yaw)
 	local p = {x = pos.x + d.x * dist, y = pos.y + 0.5, z = pos.z + d.z * dist}
 	local node = core.get_node_or_nil(p)
-	if not node then return false end
-	if core.get_item_group(node.name, "liquid") > 0 then return false end
+	local def = node and core.registered_nodes[node.name]
+	if not def then return false end
+	if core.get_item_group(node.name, "tree") > 0 or core.get_item_group(node.name, "leaves") > 0 then return false end
+	if def.walkable then
+		local above = core.get_node_or_nil(vector.offset(p, 0, 1, 0))
+		local head = above and core.registered_nodes[above.name]
+		if not head or head.walkable then return false end
+	end
 	for dy = 0, 4 do
 		local below = core.get_node_or_nil({x = p.x, y = p.y - dy, z = p.z})
 		if not below then return false end
@@ -31,18 +52,6 @@ local function pick_yaw(pos, want, dist)
 		if ahead_ok(pos, want + off, dist) then return want + off end
 	end
 	return want
-end
-
-local function nearest_player(pos, range)
-	local best, best_d
-	for _, player in ipairs(core.get_connected_players()) do
-		local st = bc.state(player)
-		if st and not st.dying then
-			local d = vector.distance(pos, player:get_pos())
-			if d <= range and (not best_d or d < best_d) then best, best_d = player, d end
-		end
-	end
-	return best, best_d
 end
 
 -- Does this animal notice that player? Returns noticed, by_scent_alone.
@@ -64,15 +73,68 @@ local function perceives(def, pos, player, dist)
 	local plain = sim.detect_multiplier(o)
 	o.upwind, o.downwind = upwind, downwind
 	local m = sim.detect_multiplier(o)
-	if dist > def.sight * m then return false end
+	-- Prey pick out a moving silhouette more easily. Stopping does not
+	-- hide the smell of an upwind player.
+	if not def.predator and not moving and not upwind then m = m * 0.72 end
+	if dist > math.max(def.spook or 0, def.sight * m) then return false end
 	local eye = {x = pos.x, y = pos.y + (def.box[5] or 1) * 0.8, z = pos.z}
-	local seen = dist < 3 or bc.clear_line(eye, {x = ppos.x, y = ppos.y + 1.3, z = ppos.z})
+	local seen = bc.clear_line(eye, {x = ppos.x, y = ppos.y + 1.3, z = ppos.z})
 	if not seen then
+		if moving and not ctrl.sneak and dist < def.sight * (o.sprinting and 0.85 or 0.35) then
+			return true, false
+		end
 		-- scent still carries round a tree
 		if upwind and dist < def.sight * 0.6 then return true, true end
 		return false
 	end
 	return true, upwind and dist > def.sight * plain
+end
+
+-- In co-op a hidden player nearer the animal must not screen a visible one.
+local function nearest_player(pos, range, def)
+	local nearest, nearest_d, detected, detected_d, scent
+	for _, player in ipairs(core.get_connected_players()) do
+		local st = bc.state(player)
+		if st and not st.dying then
+			local d = vector.distance(pos, player:get_pos())
+			if d <= range then
+				if not nearest_d or d < nearest_d then nearest, nearest_d = player, d end
+				if def and (not detected_d or d < detected_d) then
+					local noticed, by_scent = perceives(def, pos, player, d)
+					if noticed then detected, detected_d, scent = player, d, by_scent end
+				end
+			end
+		end
+	end
+	if detected then return detected, detected_d, true, scent end
+	return nearest, nearest_d, false
+end
+
+-- Luanti's server raycast can miss a rotated selection box, even through
+-- its center. Give it the world-axis bounds of the mesh's current pose.
+local function target_bounds(box, rotation)
+	local low, high = vector.new(), vector.new() -- the feet are at the origin
+	for _, x in ipairs({box[1], box[4]}) do
+		for _, y in ipairs({box[2], box[5]}) do
+			for _, z in ipairs({box[3], box[6]}) do
+				local corner = vector.rotate({x = x, y = y, z = z}, rotation)
+				low = vector.combine(low, corner, math.min)
+				high = vector.combine(high, corner, math.max)
+			end
+		end
+	end
+	return {low.x, low.y, low.z, high.x, high.y, high.z}
+end
+
+local function face(self, yaw)
+	if self.object_yaw == yaw then return end
+	self.object_yaw = yaw
+	self.object:set_yaw(yaw)
+	-- Small changes while following a moving player do not need another
+	-- full entity-properties packet. Refit once the turn reaches 4 degrees.
+	if self.box_yaw and math.cos(yaw - self.box_yaw) > 0.9976 then return end
+	self.box_yaw = yaw
+	self.object:set_properties({selectionbox = target_bounds(self.def.target_box, {x = 0, y = yaw, z = 0})})
 end
 
 local function become_carcass(self, just_fell)
@@ -86,18 +148,22 @@ local function become_carcass(self, just_fell)
 	-- The living mesh stands on its origin. Its side extends below that
 	-- origin after rotation, so lift it clear before changing the box.
 	if just_fell then obj:set_pos(vector.offset(obj:get_pos(), 0, half, 0)) end
+	local rotation = {x = 0, y = self.yaw or 0, z = math.pi / 2}
 	obj:set_properties({
 		collisionbox = {-0.3, -half, -0.3, 0.3, 0.1, 0.3},
-		selectionbox = {-half * 1.6, -half, -half * 1.6, half * 1.6, half * 0.6, half * 1.6},
+		selectionbox = target_bounds(def.target_box, rotation),
 		makes_footstep_sound = false,
 		infotext = def.label .. " carcass\nRight-click with a knife to butcher",
 	})
-	obj:set_rotation({x = 0, y = self.yaw or 0, z = math.pi / 2})
+	obj:set_rotation(rotation)
 end
 
 local function die(self, killer, when)
 	local def = self.def
 	self.died = when or bc.clock
+	if def.recovery and self.died + def.recovery > bc.clock then
+		update_hunts({name = def.name, pos = self.object:get_pos(), until_hour = self.died + def.recovery})
+	end
 	self.parts = {}
 	for _, part in ipairs(def.butcher) do
 		local item, count, chance = part[1], part[2] or 1, part[3] or 1
@@ -142,12 +208,22 @@ local function attack(self, def, target, pos)
 	end
 end
 
+-- Relative activity governs both encounters and time spent resting between walks.
+function bc.wildlife_activity(def, tod, season)
+	local activity = bc.is_night(tod) and (def.night or 1) or (def.day or 1)
+	if def.crepuscular and ((tod >= 0.19 and tod <= 0.30) or (tod >= 0.69 and tod <= 0.80)) then
+		activity = 1.6
+	end
+	return activity * (def.seasons and def.seasons[season] or 1)
+end
+
 local function wander(self, pos)
 	self.timer = (self.timer or 0) - 0.45
 	if self.timer > 0 then return end
 	if self.state == "walk" then
 		self.state, self.speed = "idle", 0
-		self.timer = 2 + math.random() * 5
+		local activity = bc.wildlife_activity(self.def, core.get_timeofday(), bc.season())
+		self.timer = (2 + math.random() * 5) / activity
 	else
 		self.state = "walk"
 		self.yaw = pick_yaw(pos, math.random() * math.pi * 2, 2)
@@ -170,7 +246,7 @@ end
 
 local function brain(self, def, pos)
 	local now = core.get_us_time()
-	local player, dist = nearest_player(pos, def.sight * 1.8)
+	local player, dist, noticed, by_scent = nearest_player(pos, def.sight * 2.5, def)
 
 	if not player then
 		-- nobody anywhere near for a while: stop existing rather than wander forever
@@ -185,26 +261,33 @@ local function brain(self, def, pos)
 			end
 		end
 		if self.state == "flee" and now < (self.flee_until or 0) then return end
-		if self.state == "flee" or self.state == "chase" or self.state == "wary" then self.state = "idle"; self.timer = 0 end
+		if self.state ~= "walk" and self.state ~= "idle" then self.state, self.speed, self.timer = "idle", 0, 2 end
 		wander(self, pos)
 		return
 	end
 	self.lonely = 0
-	local noticed, by_scent = perceives(def, pos, player, dist)
 	local ppos = player:get_pos()
+
+	if self.state == "flee" then
+		if now < (self.flee_until or 0) then
+			if not ahead_ok(pos, self.yaw, 2.5) then self.yaw = pick_yaw(pos, self.yaw, 2.5) end
+			return
+		end
+		self.state, self.speed, self.timer = "idle", 0, 2
+	end
 
 	if not def.predator then
 		if noticed then
-			if self.state ~= "flee" and by_scent and player:get_player_control().sneak then
-				bc.learn(player, "wind_scent")
+			if dist <= def.spook or bc.state(player).sprinting or (self.state == "alert" and now >= self.alert_until) then
+				if by_scent and player:get_player_control().sneak then bc.learn(player, "wind_scent") end
+				flee_from(self, pos, ppos, def.escape + math.random() * 0.8)
+			else
+				if self.state ~= "alert" then self.alert_until = now + def.watch * 1000000 end
+				self.state, self.speed = "alert", 0
+				self.yaw = core.dir_to_yaw(vector.direction(pos, ppos))
 			end
-			flee_from(self, pos, ppos, 5 + math.random() * 3)
-		elseif self.state == "flee" then
-			if now >= (self.flee_until or 0) then
-				self.state, self.speed, self.timer = "idle", 0, 2
-			elseif not ahead_ok(pos, self.yaw, 2.5) then
-				self.yaw = pick_yaw(pos, self.yaw, 2.5)
-			end
+		elseif self.state == "alert" then
+			self.state, self.speed, self.timer = "idle", 0, 2
 		else
 			wander(self, pos)
 		end
@@ -212,13 +295,6 @@ local function brain(self, def, pos)
 	end
 
 	-- predators
-	if self.state == "flee" then
-		if now < (self.flee_until or 0) then
-			if not ahead_ok(pos, self.yaw, 2.5) then self.yaw = pick_yaw(pos, self.yaw, 2.5) end
-			return
-		end
-		self.state = "idle"
-	end
 	if not noticed and not self.provoked then
 		if self.state == "chase" or self.state == "wary" then self.state, self.timer = "idle", 0 end
 		wander(self, pos)
@@ -255,7 +331,9 @@ local function brain(self, def, pos)
 		self.yaw = toward
 		if dist <= def.reach then
 			self.speed = 0
-			attack(self, def, player, pos)
+			if bc.clear_line(vector.offset(pos, 0, def.box[5] * 0.8, 0), vector.offset(ppos, 0, 1.3, 0)) then
+				attack(self, def, player, pos)
+			end
 		else
 			self.speed = def.run
 		end
@@ -346,7 +424,7 @@ local function on_step(self, dtime, moveresult)
 	local speed, yaw = self.speed or 0, self.yaw or 0
 	if self.wounded then speed = speed * 0.7 end
 	obj:set_velocity({x = -math.sin(yaw) * speed, y = vy, z = math.cos(yaw) * speed})
-	obj:set_yaw(yaw)
+	face(self, yaw)
 end
 
 local function on_punch(self, puncher, _, _, dir, damage)
@@ -431,7 +509,7 @@ local function register_animal(name, def)
 			physical = true,
 			collide_with_objects = false,
 			collisionbox = def.box,
-			selectionbox = def.box,
+			selectionbox = def.target_box,
 			visual = "mesh",
 			mesh = "bc_" .. name .. ".obj",
 			textures = {"bc_" .. name .. ".png"},
@@ -452,6 +530,7 @@ local function register_animal(name, def)
 			self.wounded, self.hunter, self.arrows = data.wounded, data.hunter, data.arrows
 			self.yaw = data.yaw or math.random() * math.pi * 2
 			self.state, self.speed, self.timer = "idle", 0, math.random() * 3
+			face(self, self.yaw)
 			self.object:set_armor_groups({fleshy = 100})
 			self.object:set_acceleration(GRAVITY)
 			if self.dead then
@@ -466,7 +545,7 @@ local function register_animal(name, def)
 		get_staticdata = function(self)
 			return core.serialize({hp = self.hp, dead = self.dead, parts = self.parts, died = self.died,
 				wounded = self.wounded, hunter = self.hunter, arrows = self.arrows,
-				yaw = self.wounded and self.yaw, saved_at = self.wounded and bc.clock})
+				yaw = self.yaw, saved_at = self.wounded and bc.clock})
 		end,
 		on_step = on_step,
 		on_punch = on_punch,
@@ -476,21 +555,30 @@ end
 
 register_animal("rabbit", {
 	label = "Rabbit", hp = 4, walk = 1.2, run = 6.5, sight = 14,
+	spook = 3.5, watch = 2.3, escape = 1.8, crepuscular = true,
+	recovery = 4,
 	box = {-0.2, 0, -0.2, 0.2, 0.4, 0.2},
+	target_box = {-0.17, 0, -0.27, 0.17, 0.50, 0.27},
 	butcher = {{"bc:meat_raw", 2}, {"bc:hide_raw", 1}, {"bc:bone", 1}},
 	biomes = {forest = 1, grassland = 1.2, taiga = 0.8, snowy_taiga = 0.5, tundra = 0.4, scrubland = 0.6, desert = 0.2},
 	group = {1, 2}, max = 4,
 })
 register_animal("grouse", {
 	label = "Grouse", hp = 2, walk = 1.0, run = 5.5, sight = 9, flush = 6,
+	spook = 2.5, watch = 3.2, escape = 1.6, night = 0.35,
+	recovery = 4,
 	box = {-0.15, 0, -0.15, 0.15, 0.35, 0.15},
+	target_box = {-0.15, 0, -0.26, 0.15, 0.39, 0.25},
 	butcher = {{"bc:meat_raw", 1}, {"bc:feather", 4}},
 	biomes = {taiga = 1, forest = 0.8, snowy_taiga = 0.8, tundra = 0.8, grassland = 0.6, scrubland = 0.4},
 	group = {1, 3}, max = 4,
 })
 register_animal("deer", {
 	label = "Deer", hp = 22, walk = 1.3, run = 8.5, sight = 22,
+	spook = 6, watch = 2.6, escape = 3.3, crepuscular = true,
+	recovery = 12,
 	box = {-0.4, 0, -0.4, 0.4, 1.3, 0.4},
+	target_box = {-0.27, 0, -0.63, 0.27, 1.54, 0.92},
 	butcher = {{"bc:meat_raw", 10}, {"bc:hide_raw", 3}, {"bc:fat", 2}, {"bc:sinew", 2}, {"bc:bone", 3}, {"bc:antler", 1, 0.5}},
 	biomes = {forest = 1, taiga = 1, grassland = 0.8, snowy_taiga = 0.5, scrubland = 0.3},
 	group = {1, 3}, max = 3,
@@ -499,14 +587,17 @@ register_animal("wolf", {
 	label = "Wolf", hp = 18, walk = 1.6, run = 7.2, sight = 20, predator = true, howl = true,
 	damage = 10, reach = 1.9, cooldown = 1.4, cause = "wolf",
 	box = {-0.33, 0, -0.33, 0.33, 0.85, 0.33},
+	target_box = {-0.23, 0, -0.76, 0.23, 0.96, 0.8},
 	butcher = {{"bc:meat_raw", 4}, {"bc:hide_raw", 2}, {"bc:bone", 2}, {"bc:sinew", 1}},
 	biomes = {taiga = 0.45, snowy_taiga = 0.7, tundra = 0.6, forest = 0.2},
-	group = {1, 3}, max = 3, night = 3,
+	group = {1, 3}, max = 3, night = 3, day = 0.4,
 })
 register_animal("bear", {
 	label = "Bear", hp = 45, walk = 1.2, run = 7.0, sight = 12, predator = true, territorial = 7,
+	seasons = {Winter = 0.05, Autumn = 1.8},
 	damage = 22, reach = 2.3, cooldown = 1.8, cause = "bear",
 	box = {-0.55, 0, -0.55, 0.55, 1.25, 0.55},
+	target_box = {-0.42, 0, -0.72, 0.42, 1.26, 1.08},
 	butcher = {{"bc:meat_raw", 14}, {"bc:hide_raw", 5}, {"bc:fat", 5}, {"bc:bone", 4}, {"bc:sinew", 2}},
 	biomes = {taiga = 0.1, forest = 0.08, snowy_taiga = 0.07},
 	group = {1, 1}, max = 1,
@@ -517,6 +608,12 @@ register_animal("bear", {
 -- ---------------------------------------------------------------------
 local function count_near(pos, radius)
 	local total, by = 0, {}
+	for _, hunt in ipairs(recent_hunts) do
+		if hunt.until_hour > bc.clock and vector.distance(pos, hunt.pos) <= radius then
+			total = total + 1
+			by[hunt.name] = (by[hunt.name] or 0) + 1
+		end
+	end
 	for _, obj in ipairs(core.get_objects_inside_radius(pos, radius)) do
 		local e = obj:get_luaentity()
 		if e and e.def and bc.animals[e.def.name] and not e.dead then
@@ -533,7 +630,7 @@ local function ground_at(x, z, y0)
 		if not node then return nil end
 		local def = core.registered_nodes[node.name]
 		if def and def.liquidtype ~= "none" then return nil end
-		if def and def.walkable then
+		if def and def.walkable and core.get_item_group(node.name, "leaves") == 0 then
 			if core.get_item_group(node.name, "soil") == 0 and node.name ~= "bc:sand"
 					and node.name ~= "bc:snow_block" and node.name ~= "bc:gravel" then
 				return nil
@@ -554,60 +651,83 @@ function bc.spawn_animal(name, pos)
 	return core.add_entity(pos, "bc:" .. name)
 end
 
+local function out_of_view(spot, players)
+	local target = vector.offset(spot, 0, 0.8, 0)
+	for _, player in ipairs(players) do
+		local pos = player:get_pos()
+		local dist = vector.distance(pos, spot)
+		if dist < 26 then return false end
+		if dist < 75 then
+			local eye = vector.offset(pos, 0, player:get_properties().eye_height or 1.6, 0)
+			if vector.dot(player:get_look_dir(), vector.direction(eye, target)) > 0.45
+					and bc.clear_line(eye, target) then return false end
+		end
+	end
+	return true
+end
+
+local function choose_species(spot, by, players)
+	local biome = bc.biome_at(spot)
+	local tod, season = core.get_timeofday(), bc.season()
+	-- In a shared camp, a second player's spawn roll also respects a new
+	-- arrival's two-day grace period.
+	local grace = false
+	for _, player in ipairs(players) do
+		local st = bc.state(player)
+		if st and bc.clock - st.p.born < 48 and vector.distance(player:get_pos(), spot) < 75 then grace = true end
+	end
+	local pool, sum = {}, 0
+	for name, def in pairs(bc.animals) do
+		if def.biomes[biome] and (by[name] or 0) < def.max and not (grace and def.predator) then
+			local weight = def.biomes[biome] * bc.wildlife_activity(def, tod, season)
+			pool[#pool + 1] = {def = def, weight = weight}
+			sum = sum + weight
+		end
+	end
+	table.sort(pool, function(a, b) return a.def.name < b.def.name end)
+	local r = math.random() * math.max(sum, 1.5)
+	for _, entry in ipairs(pool) do
+		r = r - entry.weight
+		if r <= 0 then return entry.def end
+	end
+end
+
+function bc.populate_wildlife(player, players)
+	local ppos = player:get_pos()
+	local total, by = count_near(ppos, 75)
+	local capacity = math.ceil(7 * DENSITY) - total
+	if capacity <= 0 then return end
+	-- A trunk, stream or visible clearing should not cost the whole
+	-- encounter. Retry terrain only; the species roll and caps run once.
+	for _ = 1, 4 do
+		local a, d = math.random() * math.pi * 2, 29 + math.random() * 19
+		local x, z = math.floor(ppos.x + math.cos(a) * d), math.floor(ppos.z + math.sin(a) * d)
+		local spot = ground_at(x, z, math.floor(ppos.y))
+		if spot and out_of_view(spot, players) then
+			local def = choose_species(spot, by, players)
+			if not def then return end
+			local count = math.min(math.random(def.group[1], def.group[2]), def.max - (by[def.name] or 0), capacity)
+			bc.spawn_animal(def.name, spot)
+			for i = 2, count do
+				local place = ground_at(spot.x + math.random(-3, 3), spot.z + math.random(-3, 3), math.floor(spot.y))
+				if place and not vector.equals(place, spot) and out_of_view(place, players) then
+					bc.spawn_animal(def.name, place)
+				end
+			end
+			return
+		end
+	end
+end
+
 local spawn_timer = 0
 core.register_globalstep(function(dtime)
 	spawn_timer = spawn_timer + dtime
 	if spawn_timer < 9 then return end
 	spawn_timer = 0
+	update_hunts()
 	if DENSITY <= 0 then return end
 	local players = core.get_connected_players()
 	for _, player in ipairs(players) do
-		local ppos = player:get_pos()
-		local total, by = count_near(ppos, 75)
-		if total < 7 * DENSITY and math.random() < 0.6 * DENSITY then
-			local a = math.random() * math.pi * 2
-			local d = 30 + math.random() * 25
-			local x, z = math.floor(ppos.x + math.cos(a) * d), math.floor(ppos.z + math.sin(a) * d)
-			local spot = ground_at(x, z, math.floor(ppos.y))
-			local clear_of_people = spot ~= nil
-			if spot then
-				for _, other in ipairs(players) do
-					if vector.distance(other:get_pos(), spot) < 26 then clear_of_people = false end
-				end
-			end
-			if clear_of_people then
-				local biome = bc.biome_at(spot)
-				local night = bc.is_night()
-				-- new arrivals get two days to find their feet before predators take an interest
-				local st = bc.state(player)
-				local grace = st and (bc.clock - st.p.born) < 48
-				local pool, sum = {}, 0
-				for name, def in pairs(bc.animals) do
-					local w = def.biomes[biome] or 0
-					if def.night then w = w * (night and def.night or 0.4) end
-					if (by[name] or 0) >= def.max or (grace and def.predator) then w = 0 end
-					if w > 0 then
-						pool[#pool + 1] = {name, w}
-						sum = sum + w
-					end
-				end
-				table.sort(pool, function(p, q) return p[1] < q[1] end)
-				local r = math.random() * math.max(sum, 1.5)
-				for _, entry in ipairs(pool) do
-					r = r - entry[2]
-					if r <= 0 then
-						local def = bc.animals[entry[1]]
-						local count = math.min(math.random(def.group[1], def.group[2]),
-							def.max - (by[def.name] or 0), math.ceil(7 * DENSITY) - total)
-						for i = 1, count do
-							local place = i == 1 and spot or ground_at(spot.x + math.random(-2, 2),
-								spot.z + math.random(-2, 2), math.floor(spot.y))
-							if place then bc.spawn_animal(def.name, place) end
-						end
-						break
-					end
-				end
-			end
-		end
+		if math.random() < 0.6 * DENSITY then bc.populate_wildlife(player, players) end
 	end
 end)

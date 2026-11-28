@@ -74,7 +74,58 @@ return function(player, check, pos)
 		print:on_rightclick(player)
 		check(not animal.prints[#animal.prints]:get_pos(), "track hovered after its snow was removed")
 	end
-	deer:remove()
+
+	-- Keep this strip clear of the adjacent probe's sunlit crop bed.
+	local patch = vector.offset(floor, 8, 30, 0)
+	core.set_node(patch, {name = "bc:dirt_grass"})
+	local tuft = vector.offset(patch, 0, 1, 0)
+	core.set_node(tuft, {name = "bc:grass_tuft"})
+	dr = vector.offset(patch, 0, 0.5, 0)
+	deer:set_pos(dr)
+	animal.state, animal.last_print, animal.rustled_at = "flee", nil, nil
+	local listener = vector.offset(dr, -24, 0, 0)
+	local function heard(muffled)
+		local call, at = bc.hunt.game_sound(listener, muffled)
+		return call and vector.distance(at, dr) < 0.1
+	end
+	bc.leave_print(animal, dr, dr)
+	check(not heard(), "listening revealed a motionless deer")
+	bc.leave_print(animal, vector.offset(dr, -3, 0, 0), dr)
+	local sign = animal.prints and animal.prints[#animal.prints]:get_luaentity()
+	if check(sign and sign.running and sign.direction == "east", "fleeing deer left no readable trail in tall grass") then
+		core.remove_node(tuft)
+		local facing = player:get_look_horizontal()
+		player:set_look_horizontal(0)
+		sign:on_rightclick(player)
+		player:set_look_horizontal(facing)
+		check(st.toasts[#st.toasts]:find("Running east (to your right)", 1, true),
+			"inspecting a running trail did not explain which way to look")
+		check(sign.object:get_pos(), "gathering the grass erased the print in the soil")
+	end
+	check(heard() and not heard(true), "nearby movement was not audible at the expected range in quiet vs. noisy weather")
+	local barrier = vector.offset(patch, -12, 1, 0)
+	core.set_node(barrier, {name = bc.trees.birch.leaves})
+	check(heard(), "foliage cut off a nearby sound")
+	core.set_node(barrier, {name = "bc:stone"})
+	check(not heard(), "a stone wall let a hunter hear a deer on the other side")
+	core.remove_node(barrier)
+	animal.rustled_at = core.get_us_time() - 2000000
+	check(not heard(), "old footsteps revealed the deer's current position")
+
+	-- Let a walking animal lay its own first trail through the physics loop.
+	local start = vector.offset(patch, 0, 0.5, -10)
+	for z = -10, -3 do core.set_node(vector.offset(patch, 0, 0, z), {name = "bc:dirt"}) end
+	deer:set_pos(start)
+	animal.state, animal.yaw, animal.speed = "walk", 0, animal.def.walk
+	animal.think = 5
+	animal.print_sample, animal.last_print, animal.rustled_at = nil, nil, nil
+	core.after(3, function()
+		local at = deer:get_pos()
+		local newest = animal.prints and animal.prints[#animal.prints]:get_luaentity()
+		check(at and at.z > start.z + 2 and animal.rustled_at and newest and newest.direction == "north"
+			and not newest.running, "ordinary animal movement produced no walking trail or audible sign")
+		deer:remove()
+	end)
 
 	inv:set_list("main", {})
 	core.set_node(pos, {name = "bc:water_source"})

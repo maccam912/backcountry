@@ -102,23 +102,36 @@ local occupied = {}
 local print_ring = {refs = {}, next = 1, max = 160}
 local blood_ring = {refs = {}, next = 1, max = 256}
 
+local function grassy_surface(name)
+	return name == "air" or core.get_item_group(name, "flora") > 0
+end
+
 local function still_visible(self)
 	if bc.clock - self.born > self.life then return false end
 	local floor = core.get_node_or_nil(self.ground)
 	local surface = core.get_node_or_nil(vector.offset(self.ground, 0, 1, 0))
 	if not floor or floor.name ~= self.floor or not surface then return false end
-	if not self.blood or self.surface == "bc:snow" then return surface.name == self.surface end
+	if self.surface == "bc:snow" then return surface.name == self.surface end
+	if not self.blood then return grassy_surface(surface.name) end
 	local def = core.registered_nodes[surface.name]
 	return def and not def.walkable and def.liquidtype == "none" and surface.name ~= "bc:snow"
+end
+
+local quarters = {"ahead", "to your right", "behind you", "to your left"}
+local function relative_bearing(player, direction)
+	local turn = math.atan2(direction.x, direction.z) + player:get_look_horizontal()
+	return quarters[math.floor(turn / (math.pi / 2) + 0.5) % 4 + 1]
 end
 
 local function inspect(self, player)
 	if not player or not player:is_player() then return end
 	if not still_visible(self) then self.object:remove() return end
 	local age = bc.clock - self.born
-	local edge = age < self.life / 3 and "Sharp edges" or "Softening edges"
+	local edge = age < self.life / 3 and "Fresh, sharp edges" or "Older, softening edges"
 	local sign = self.blood and ("Blood beside " .. tracks[self.animal][1]:lower()) or tracks[self.animal][1]
-	bc.toast(player, sign .. ". " .. edge .. ", heading " .. self.direction .. ".")
+	local stride = self.running and "Running " or "Heading "
+	local relative = relative_bearing(player, core.yaw_to_dir(self.data.yaw))
+	bc.toast(player, sign .. ". " .. edge .. ". " .. stride .. self.direction .. " (" .. relative .. ").")
 	if not bc.learn(player, "track_" .. self.animal) then return end
 	local notes = bc.state(player).p.notes
 	for animal in pairs(tracks) do
@@ -138,6 +151,7 @@ core.register_entity("bc:trail_print", {
 		local d = core.deserialize(data)
 		if not d or not tracks[d.animal] then self.object:remove() return end
 		self.animal, self.direction, self.life, self.ground = d.animal, d.direction, d.life, d.ground
+		self.running = d.running
 		self.born, self.floor, self.surface, self.blood = d.born or bc.clock, d.floor, d.surface, d.blood
 		if bc.clock - self.born > self.life then self.object:remove() return end
 		d.born = self.born
@@ -146,7 +160,7 @@ core.register_entity("bc:trail_print", {
 		local tex = "bc_track_" .. d.animal .. ".png"
 		self.object:set_properties({textures = {d.blood and (tex .. "^bc_track_blood.png") or tex},
 			static_save = d.blood == true,
-			infotext = d.blood and ("Bloody " .. d.animal .. " tracks\nInspect the trail") or "Animal tracks\nInspect the prints"})
+			infotext = (d.blood and ("Bloody " .. d.animal .. " tracks") or tracks[d.animal][1]) .. "\nInspect the prints"})
 		self.object:set_armor_groups({immortal = 1})
 		self.key = core.hash_node_position(self.ground)
 		occupied[self.key] = self.object
@@ -166,6 +180,65 @@ core.register_entity("bc:trail_print", {
 	on_rightclick = inspect,
 })
 
+-- Listen for movement the animal actually made between physics samples.
+-- Trees and leaves carry these sounds; a ridge or a cabin wall blocks them.
+local game_sounds = {
+	deer = {range = 32, text = "Hoofsteps", sound = "bc_step_dirt"},
+	rabbit = {range = 16, text = "A light scuffle", sound = "bc_step_grass"},
+	grouse = {range = 16, text = "A scratching rustle", sound = "bc_dig_leaves"},
+}
+
+local function carries_sound(ear, source)
+	for pt in core.raycast(ear, source, false, false) do
+		local node = core.registered_nodes[core.get_node(pt.under).name]
+		if not node or (node.walkable and not node.groups.tree and not node.groups.leaves) then return false end
+	end
+	return true
+end
+
+function bc.hunt.game_sound(pos, muffled)
+	local now = core.get_us_time()
+	local ear = vector.offset(pos, 0, 1.3, 0)
+	local best, source, best_level
+	for _, obj in ipairs(core.get_objects_inside_radius(pos, 32)) do
+		local e = obj:get_luaentity()
+		local call = e and e.def and game_sounds[e.def.name]
+		if call and not e.dead and e.rustled_at and now - e.rustled_at < 1200000 then
+			local at = obj:get_pos()
+			local range = call.range * (e.state == "flee" and 1 or 0.8) * (muffled and 0.65 or 1)
+			local level = 1 - vector.distance(pos, at) / range
+			if level > (best_level or 0) and carries_sound(ear, vector.offset(at, 0, 0.3, 0)) then
+				best, source, best_level = call, at, level
+			end
+		end
+	end
+	return best, source
+end
+
+local function listen(player)
+	local st = bc.state(player)
+	if not st then return end
+	local indoors = st.clim.shelter and st.clim.shelter.enclosed
+	if st.sleeping or st.dying or indoors or not player:get_player_control().sneak
+			or vector.length(player:get_velocity()) > 0.25 then
+		st.listening_from = nil
+		return
+	end
+	local now, pos = core.get_us_time(), player:get_pos()
+	local from = st.listening_from
+	st.listening_from = pos
+	if not from or vector.distance(pos, from) > 0.3 or now < (st.next_game_sound or 0) then return end
+	-- A bearing queued behind journal messages could point to long-gone game.
+	if st.toast_left or (st.toasts and #st.toasts > 0) then return end
+	local muffled = bc.weather.wind >= 6 or (st.clim.precip_kind == "rain" and (st.clim.precip or 0) > 0)
+	local call, at = bc.hunt.game_sound(pos, muffled)
+	if not call then return end
+	st.next_game_sound = now + 12000000
+	bc.sound(call.sound, at, 0.6, {to_player = st.name, max_hear_distance = 32})
+	local direction = vector.subtract(at, pos)
+	bc.toast(player, call.text .. " " .. relative_bearing(player, direction) .. " (" .. bc.compass(direction) .. ").")
+end
+
 -- Age signs together instead of giving each footprint a per-frame callback.
 local sweep = 0
 core.register_globalstep(function(dt)
@@ -179,6 +252,7 @@ core.register_globalstep(function(dt)
 			elseif not still_visible(sign) then ref:remove() end
 		end
 	end
+	for _, player in ipairs(core.get_connected_players()) do listen(player) end
 end)
 
 local function blood_surface(pos)
@@ -204,6 +278,7 @@ function bc.leave_print(self, previous, pos, force)
 	local dx, dz = pos.x - previous.x, pos.z - previous.z
 	local moved = dx * dx + dz * dz
 	if not force and (moved < 0.09 or moved > 20 * 20) then return end
+	if not force and game_sounds[self.def.name] then self.rustled_at = core.get_us_time() end
 	if not force and self.last_print and bc.hdist(self.last_print, pos) < self.print_spacing then return end
 	local ground, floor, height
 	if self.wounded then
@@ -221,22 +296,23 @@ function bc.leave_print(self, previous, pos, force)
 		other:remove()
 	end
 	local surface = core.get_node(vector.offset(ground, 0, 1, 0)).name
-	if not self.wounded and surface ~= "air" and surface ~= "bc:snow" then return end
+	if not self.wounded and surface ~= "bc:snow" and not grassy_surface(surface) then return end
 	height = height or ground.y + (surface == "bc:snow" and 0.77 or 0.52)
 	local snow = surface == "bc:snow" or floor == "bc:snow_block" or floor == "bc:dirt_snow"
 	local heading = moved >= 0.09 and {x = dx, y = 0, z = dz} or core.yaw_to_dir(self.yaw or 0)
-	local at = {x = self.wounded and pos.x or ground.x, y = height, z = self.wounded and pos.z or ground.z}
+	local at = {x = pos.x, y = height, z = pos.z}
+	local running = self.state == "flee" or self.state == "chase"
 	local obj = core.add_entity(at, "bc:trail_print",
 		core.serialize({animal = self.def.name, direction = bc.compass(heading),
 			yaw = core.dir_to_yaw(heading), blood = self.wounded, life = self.wounded and 24 or snow and 2.5 or 1.5,
-			ground = ground, floor = floor, surface = surface}))
+			ground = ground, floor = floor, surface = surface, running = running}))
 	if not obj then return end
 	self.last_print = vector.new(pos)
-	self.print_spacing = self.wounded and 2 or 4 + math.random() * 2
+	self.print_spacing = self.wounded and 2 or (running and 4 or 2.5) + math.random()
 	if self.wounded then return end
 	self.prints = self.prints or {}
 	self.prints[#self.prints + 1] = obj
-	if #self.prints > 8 then
+	if #self.prints > 12 then
 		local old = table.remove(self.prints, 1)
 		if old:get_pos() then old:remove() end
 	end

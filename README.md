@@ -47,12 +47,19 @@ others join. Everyone starts in the same place.
   in fifteen game minutes, a downpour in half that. A roof keeps the fire going.
 - **Food** – foraging, fishing (bait, time of day, weather, overfishing),
   fish traps, snares, hunting with thrown rocks, spears and bows. Animals
-  notice movement, noise and scent on the wind. Follow a wounded animal's
-  bloody tracks to its carcass. Raw meat keeps about two days on average
-  in mild weather, longer when cooked or kept cold. Dried meat keeps indefinitely.
+  notice movement, noise and scent on the wind. Deer and rabbits are most active
+  at dawn and dusk. Crouch and hold still to listen for nearby game, inspect
+  tracks to read their direction, and follow blood to a wounded animal.
+  Hunted ground takes time to recover, about four game hours for small game
+  and half a day for deer. Raw meat keeps about two days on average in mild
+  weather, longer when cooked or kept cold. Dried meat keeps indefinitely.
 - **Camp cookery** – make meals to share. Each cooking slot shows its progress,
   and a drying rack shows what is hanging on each line. An empty pot left
   outdoors can catch rain.
+- **Food caches** – a woven basket and three rocks make a six-slot stone
+  cache for camp or the trail. An unattended outdoor basket can lose a
+  portion to scavengers. Tooth marks tell you what they took. A cache
+  protects its contents while food spoils at the local temperature.
 - **Fieldcraft** – inspect signs left by passing wildlife, tend a berry patch,
   and mark trails between places worth visiting again.
 - **Timber** – fell a standing tree with a hatchet, then chop the grounded
@@ -109,6 +116,12 @@ For a first bow and six arrows, gather **3 sticks and 6 green grass**. Open
 Repeat, then put two sticks and two cordage in four squares to make the bow.
 One stick alone makes six arrows. Wield the bow and left-click to shoot from
 your pack. Pick up arrows where they land or recover them while butchering.
+
+For a first hunt, bring **two rocks for a sharp stone**. Follow fresh prints
+or crouch and listen at the edge of the woods. A third rock can bring down a
+nearby grouse. Right-click the carcass with the sharp stone to take the meat.
+A grouse gives one portion, a rabbit two and a deer ten. Each portion cooked
+over a campfire gives 500 kcal.
 
 ## Settings
 
