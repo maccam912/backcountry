@@ -302,7 +302,172 @@ return function(player, check)
 		"torch did not deter a bold winter wolf")
 	wref:remove()
 
-	for x = -16, 44 do
+	-- Moose and American bison: distinct habitats, defensive behavior, herd reaction, sign and yields.
+	local moose, bison = bc.animals.moose, bc.animals.bison
+	check(moose and bison, "moose or bison not registered")
+	check(moose.biomes.taiga and moose.biomes.forest and not moose.biomes.grassland,
+		"moose biomes should be wet/wooded northern country")
+	check(bison.biomes.grassland and bison.biomes.scrubland and not bison.biomes.forest and not bison.biomes.taiga,
+		"bison biomes should be open plains and scrub")
+	for wx = -14, -11 do
+		for wz = z0 + 3, z0 + 5 do
+			core.set_node(at(wx, 0, wz), {name = "bc:river_water_source"})
+		end
+	end
+	core.set_node(at(-10, 1, z0 + 3), {name = "bc:cattail"})
+	local h_wet = bc.wildlife_habitat(cover_spot)
+	local h_dry = bc.wildlife_habitat(open_spot)
+	check(h_wet.water > 0.7 and h_dry.water == 0, "wet riverbank did not register water habitat")
+	check(bc.wildlife_habitat_weight(moose, h_wet, "Summer") > bc.wildlife_habitat_weight(moose, h_dry, "Summer") * 4,
+		"summer moose did not favor wet wooded habitat")
+	check(bc.wildlife_habitat_weight(bison, h_dry, "Summer") > bc.wildlife_habitat_weight(bison, h_wet, "Summer") * 4
+		and bc.wildlife_habitat_weight(bison, h_dry, "Winter") > bc.wildlife_habitat_weight(bison, h_wet, "Winter") * 2,
+		"bison did not favor open browse year-round")
+
+	local autumn_clock = math.floor(bc.year_len * 0.35) * 24 + 12
+	check(bc.sim.season(autumn_clock / 24, bc.year_len) == "Autumn", "autumn test clock mismatched")
+	st.p.notes.moose_space, st.p.notes.bison_herd = nil, nil
+	st.p.notes.track_moose, st.p.notes.track_bison = nil, nil
+	st.clim.near_fire = false
+	player:set_wielded_item(ItemStack(""))
+
+	-- Moose and bison hit areas turn with their long bodies.
+	local function ray_hits(ref, from, to)
+		for pt in core.raycast(from, to, true, false) do
+			if pt.type == "object" and pt.ref == ref then return true end
+		end
+		return false
+	end
+	local mhit_pos = at(10, 0.5, z0)
+	local mref = bc.spawn_animal("moose", mhit_pos)
+	local ment = mref:get_luaentity()
+	ment.yaw, ment.think = 0, 1
+	ment:on_step(0)
+	check(ray_hits(mref, vector.offset(mhit_pos, -2, 1.4, 1.0), vector.offset(mhit_pos, 2, 1.4, 1.0)),
+		"front of visible moose is outside its hit area")
+	ment.yaw, ment.think = math.pi / 2, 1
+	ment:on_step(0)
+	check(ray_hits(mref, vector.offset(mhit_pos, -1.0, 1.4, -2), vector.offset(mhit_pos, -1.0, 1.4, 2))
+		and not ray_hits(mref, vector.offset(mhit_pos, 0, 1.2, 0.9), vector.offset(mhit_pos, 0, 1.2, 2)),
+		"moose hit area did not turn cleanly with its body")
+
+	-- Moose: stands ground and warns at 10m in summer, charges at 10m in autumn rut,
+	-- ignores handheld torch when crowded, disengages once clear, and breaks at low HP.
+	bc.clock = summer_clock
+	player:set_pos(at(0, 0.5, z0))
+	mref:set_pos(mhit_pos)
+	think(ment)
+	check(ment.state == "alert" and ment.speed == 0, "moose did not stand its ground and warn at 10m in summer")
+	bc.clock = autumn_clock
+	mref:set_pos(mhit_pos)
+	think(ment)
+	check(ment.state == "chase" and st.p.notes.moose_space,
+		"moose did not grow more aggressive in autumn rut or record discovery")
+	player:set_pos(at(-10, 0.5, z0))
+	mref:set_pos(mhit_pos)
+	think(ment)
+	check(ment.state == "idle" and not ment.provoked, "uninjured moose did not disengage once hunter cleared range")
+	bc.clock = summer_clock
+	player:set_wielded_item(ItemStack("bc:torch"))
+	player:set_pos(at(3, 0.5, z0))
+	mref:set_pos(mhit_pos)
+	think(ment)
+	check(ment.state == "alert", "unprovoked moose gave no warning beat on first sight")
+	think(ment)
+	check(ment.state == "chase", "handheld torch deterred a crowded moose")
+	st.clim.near_fire = true
+	think(ment)
+	check(ment.state == "alert", "burning campfire did not hold back an unprovoked moose")
+	st.clim.near_fire = false
+	player:set_wielded_item(ItemStack(""))
+	player:set_pos(at(0, 0.5, z0))
+	mref:set_pos(at(12, 0.5, z0))
+	ment.hp, ment.state, ment.provoked = moose.hp, "idle", nil
+	mref:punch(player, 1, {full_punch_interval = 1, damage_groups = {fleshy = 10}}, {x = 1, y = 0, z = 0})
+	check(ment.provoked, "wounded healthy moose did not turn defensive")
+	mref:punch(player, 1, {full_punch_interval = 1, damage_groups = {fleshy = 32}}, {x = 1, y = 0, z = 0})
+	check(ment.state == "flee", "badly wounded moose never broke and fled")
+	mref:punch(player, 1, {full_punch_interval = 1, damage_groups = {fleshy = 100}}, {x = 1, y = 0, z = 0})
+	local m_meat, m_hide, m_antler = 0, 0, 0
+	for _, p in ipairs(ment.parts or {}) do
+		if p == "bc:meat_raw" then m_meat = m_meat + 1
+		elseif p == "bc:hide_raw" then m_hide = m_hide + 1
+		elseif p == "bc:antler" then m_antler = m_antler + 1 end
+	end
+	check(ment.dead and m_meat == 18 and m_hide == 5 and m_antler == 2, "moose carcass yield mismatch")
+	mref:remove()
+
+	-- Bison: holds calmly at 11m, stampedes as a herd from a distant shot (>15m),
+	-- counter-charges with nearby herd mates from a close hit (<=15m), and yields rich carcass.
+	bc.clock = summer_clock
+	player:set_pos(at(0, 0.5, z0))
+	local bhit_pos = at(11, 0.5, z0)
+	local b1 = bc.spawn_animal("bison", bhit_pos)
+	local b2 = bc.spawn_animal("bison", at(14, 0.5, z0))
+	local be1, be2 = b1:get_luaentity(), b2:get_luaentity()
+	be1.yaw, be1.think = math.pi / 2, 1
+	be1:on_step(0)
+	check(ray_hits(b1, vector.offset(bhit_pos, -0.9, 1.0, -2), vector.offset(bhit_pos, -0.9, 1.0, 2))
+		and not ray_hits(b1, vector.offset(bhit_pos, 0, 1.0, 0.9), vector.offset(bhit_pos, 0, 1.0, 2)),
+		"bison hit area did not turn cleanly with its body")
+	think(be1)
+	check(be1.state == "alert" and be1.speed == 0, "bison did not hold ground calmly at 11m")
+	player:set_pos(at(-3, 0.5, z0)) -- 17m from b1 (> charge_hit_range 15)
+	b1:set_pos(at(14, 0.5, z0))
+	b2:set_pos(at(17, 0.5, z0))
+	b1:punch(player, 1, {full_punch_interval = 1, damage_groups = {fleshy = 9}}, {x = 1, y = 0, z = 0})
+	check(be1.state == "flee" and be2.state == "flee" and st.p.notes.bison_herd,
+		"distant shot on bison did not trigger a herd stampede or discovery")
+	be1.hp, be1.state, be1.provoked, be1.flee_until = bison.hp, "idle", nil, nil
+	be2.hp, be2.state, be2.provoked, be2.flee_until = bison.hp, "idle", nil, nil
+	player:set_pos(at(0, 0.5, z0)) -- 10m from b1, 13m from b2
+	b1:set_pos(at(10, 0.5, z0))
+	b2:set_pos(at(13, 0.5, z0))
+	b1:punch(player, 1, {full_punch_interval = 1, damage_groups = {fleshy = 9}}, {x = 1, y = 0, z = 0})
+	check(be1.provoked and be2.provoked, "close hit on bison did not provoke defensive herd rally")
+	think(be1)
+	check(be1.state == "chase", "provoked close bison did not charge")
+	b1:punch(player, 1, {full_punch_interval = 1, damage_groups = {fleshy = 100}}, {x = 1, y = 0, z = 0})
+	local b_meat, b_hide, b_fat = 0, 0, 0
+	for _, p in ipairs(be1.parts or {}) do
+		if p == "bc:meat_raw" then b_meat = b_meat + 1
+		elseif p == "bc:hide_raw" then b_hide = b_hide + 1
+		elseif p == "bc:fat" then b_fat = b_fat + 1 end
+	end
+	check(be1.dead and b_meat == 20 and b_hide == 6 and b_fat == 6, "bison carcass yield mismatch")
+	b1:remove()
+	b2:remove()
+
+	-- Recognizable tracks and long-range audible sign for moose and bison.
+	local sm = bc.spawn_animal("moose", at(5, 0.5, z0))
+	local sme = sm:get_luaentity()
+	sme.state = "chase"
+	bc.leave_print(sme, at(3, 0.5, z0), at(5, 0.5, z0))
+	local mprint = sme.prints and sme.prints[#sme.prints]
+	if check(mprint, "moving moose left no track") then
+		mprint:get_luaentity():on_rightclick(player)
+		check(st.p.notes.track_moose, "inspecting moose tracks did not record journal note")
+		mprint:remove()
+	end
+	local mcall = bc.hunt.game_sound(at(41, 0.5, z0), false)
+	check(mcall and mcall.text == "Heavy crashing steps", "moving moose was not audible at 36m")
+	sm:remove()
+
+	local sb = bc.spawn_animal("bison", at(5, 0.5, z0))
+	local sbe = sb:get_luaentity()
+	sbe.state = "chase"
+	bc.leave_print(sbe, at(3, 0.5, z0), at(5, 0.5, z0))
+	local bprint = sbe.prints and sbe.prints[#sbe.prints]
+	if check(bprint, "moving bison left no track") then
+		bprint:get_luaentity():on_rightclick(player)
+		check(st.p.notes.track_bison, "inspecting bison tracks did not record journal note")
+		bprint:remove()
+	end
+	local bcall = bc.hunt.game_sound(at(43, 0.5, z0), false)
+	check(bcall and bcall.text == "Heavy hooves", "moving bison was not audible at 38m")
+	sb:remove()
+
+	for x = -16, 18 do
 		for z = z0 - 9, z0 + 9 do
 			for y = 0, 8 do core.remove_node(at(x, y, z)) end
 		end

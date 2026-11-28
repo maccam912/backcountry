@@ -7,7 +7,8 @@ local CAUSE = {
 	starvation = "starvation", dehydration = "thirst", exhaustion = "exhaustion",
 	hypothermia = "the cold", hyperthermia = "heat stroke", bleeding = "blood loss",
 	infection = "an infected wound", food_poisoning = "food poisoning", dysentery = "dysentery",
-	toxin = "poisoning", poison = "poisoning", wolf = "a wolf", bear = "a bear", fall = "a fall",
+	toxin = "poisoning", poison = "poisoning", wolf = "a wolf", bear = "a bear",
+	moose = "a moose", bison = "a bison", fall = "a fall",
 	drowning = "drowning", burns = "burns", nettles = "nettles, somehow", violence = "violence",
 }
 

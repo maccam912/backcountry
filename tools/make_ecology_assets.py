@@ -62,7 +62,7 @@ def nurse_log():
 def prints():
     # Two staggered impressions on a transparent tile, toes toward +Z.
     ink, edge = "#302d2b", "#72654d"
-    for animal in ["rabbit", "grouse", "deer", "wolf", "bear"]:
+    for animal in ["rabbit", "grouse", "deer", "moose", "bison", "wolf", "bear"]:
         im = Image.new("RGBA", (32, 32))
         d = ImageDraw.Draw(im)
         for x, y in [(10, 14), (21, 23)]:
@@ -75,6 +75,20 @@ def prints():
                     d.polygon([(x+side, y-5), (x+4*side, y-1),
                                (x+4*side, y+3), (x+2*side, y+4), (x+side, y+2)], fill=ink)
                     d.point((x+3*side, y+3), fill=edge)
+            elif animal == "moose":
+                for side in [-1, 1]:
+                    # Longer, heavier splayed hooves plus distinct rear dewclaws
+                    d.polygon([(x+side, y-7), (x+5*side, y-2),
+                               (x+5*side, y+3), (x+2*side, y+4), (x+side, y+2)], fill=ink)
+                    d.line((x+4*side, y+3, x+2*side, y+4), fill=edge)
+                    d.rectangle((x+2*side-(1 if side < 0 else 0), y+6,
+                                 x+3*side+(1 if side < 0 else 0), y+7), fill=ink)
+            elif animal == "bison":
+                for side in [-1, 1]:
+                    # Broad, blunt, rounded cloven hooves
+                    xa, xb = sorted((x+side, x+6*side))
+                    d.ellipse((xa, y-4, xb, y+4), fill=ink)
+                    d.line((x+3*side, y+4, x+5*side, y+3), fill=edge)
             elif animal == "rabbit":
                 d.ellipse((x-2, y-6, x+1, y+1), fill=ink)
                 d.ellipse((x-1, y+6, x+1, y+9), fill=ink)

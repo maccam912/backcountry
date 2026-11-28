@@ -49,12 +49,14 @@ others join. Everyone starts in the same place.
   fish traps, snares, hunting with thrown rocks, spears and bows. Animals
   notice movement, noise and scent on the wind. Deer and rabbits are most active
   at dawn and dusk, feeding in clearings in warmer months and pulling into
-  sheltered timber for winter; bears are busiest in autumn and scarce in winter,
-  while wolves grow bolder in winter cold. Crouch and hold still to listen for
-  nearby game, inspect tracks to read their direction, and follow blood to a
-  wounded animal.
-  Hunted ground takes time to recover, about four game hours for small game
-  and half a day for deer. Raw meat keeps about two days on average in mild
+  sheltered timber for winter; moose browse wet woods and riverbanks alone and
+  bison graze open grassland in small herds, standing their ground if crowded;
+  bears are busiest in autumn and scarce in winter, while wolves grow bolder in
+  winter cold. Crouch and hold still to listen for nearby game, inspect tracks
+  to read their direction, and follow blood to a wounded animal.
+  Hunted ground takes time to recover, about four game hours for small game,
+  half a day for deer, and a full day for moose or bison. Raw meat keeps about
+  two days on average in mild
   weather, longer when cooked or kept cold. Dried meat keeps indefinitely.
 - **Camp cookery** – make meals to share. Each cooking slot shows its progress,
   and a drying rack shows what is hanging on each line. An empty pot left

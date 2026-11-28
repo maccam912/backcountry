@@ -80,6 +80,8 @@ bc.lore = {
 	fire_wolves = {"Wolves and fire", "The wolf wanted to come closer and would not. They fear flame: a campfire, or a burning torch in the hand."},
 	winter_deer = {"Winter cover", "In winter deer leave open flats and gather under sheltering trees, especially pines. Follow their tracks into the timber."},
 	winter_wolves = {"Winter wolves", "Hard winters make wolves bolder, even by day. Keep a fire at camp and carry a torch through the woods."},
+	moose_space = {"Give a moose room", "A moose stands its ground and charges when crowded, especially during the autumn rut. A torch in hand will not turn one once it commits; keep your distance or take your shot from cover."},
+	bison_herd = {"A herd holds the open", "Bison graze open grassland in small herds. Crowding them or shooting close brings a charge; a distant shot sets the herd running across the plains."},
 	small_shelter = {"A snug shelter", "You slept in a small room where the air stayed milder than it was outside."},
 	smoke = {"Smoking", "Meat on a rack near a burning fire dried in less than half the time."},
 	cold_keeps = {"Cold keeps food", "Food barely spoils when the air is near freezing, and rots within a day in the heat."},
@@ -303,7 +305,9 @@ For a first meal, carry three rocks. Craft two into a <b>sharp stone</b> and lef
 
 An animal wounded by an arrow or spear bleeds until it goes down. Look for red drops beside the tracks. Right-click them to read which way it went, even over bare stone. If an arrow misses, you can pick it up where it lands.
 
-Right-click the carcass with a knife or sharp stone. The first cut returns meat and any arrows. A grouse gives one portion, a rabbit two and a deer ten. Cook each portion over a fire for 500 kcal. After a successful hunt, try another stretch of woods. Small game returns after a few hours. Deer take about half a day.
+Right-click the carcass with a knife or sharp stone. The first cut returns meat and any arrows. A grouse gives one portion, a rabbit two, a deer ten, a moose eighteen and a bison twenty. Cook each portion over a fire for 500 kcal. After a successful hunt, try another stretch of woods. Small game returns after a few hours, deer after half a day, and moose or bison after a full day.
+
+<b>Moose</b> browse wet woods and riverbanks alone and carry heavy antlers and hides. <b>Bison</b> graze open grassland and scrub in small herds year-round, yielding plenty of meat, fat and hide. Unlike deer, neither bolts easily: crowd them and they stand their ground or charge. Give them room, or take a careful shot from cover or distance.
 
 <b>Wolves</b> hunt at night, and by day if you are weak, smell of fresh meat, or cross them too closely in winter. <b>Bears</b> are more active in autumn and seldom seen in winter. Give them room.
 

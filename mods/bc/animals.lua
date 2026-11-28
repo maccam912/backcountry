@@ -87,7 +87,9 @@ local function floor_at(pos)
 	return vector.offset(p, 0, -1, 0)
 end
 
--- Local cover and forage around a ground position (0..1 each).
+local WATER_NODES = {"group:bc_water", "bc:cattail"}
+
+-- Local cover, browse and water around a ground position (0..1 each).
 -- Only living wild canopy and standing trees count as cover, not cabins.
 function bc.wildlife_habitat(pos)
 	local floor = floor_at(pos)
@@ -103,12 +105,15 @@ function bc.wildlife_habitat(pos)
 	if overhead then cover = math.max(cover, 0.7) end
 	local flora = #core.find_nodes_in_area(
 		vector.offset(floor, -4, -1, -4), vector.offset(floor, 4, 2, 4), {"group:flora"})
+	local wet = #core.find_nodes_in_area(
+		vector.offset(floor, -8, -3, -8), vector.offset(floor, 8, 2, 8), WATER_NODES)
 	local grass = BROWSE_SOILS[core.get_node(floor).name] and 0.35 or 0
 	return {
 		cover = cover,
 		browse = sim.clamp(grass + flora / 12, 0, 1),
 		conifer = sim.clamp(pine / 24, 0, 1),
 		oak = sim.clamp(oak / 24, 0, 1),
+		water = sim.clamp(wet / 12, 0, 1),
 	}
 end
 
@@ -263,13 +268,25 @@ local function attack(self, def, target, pos)
 	local st = bc.state(target)
 	if not st then return end
 	bc.damage(target, def.damage * (0.8 + math.random() * 0.4), def.cause)
-	bc.sound("bc_growl", pos, 0.8)
+	bc.sound("bc_growl", pos, 0.8, def.pitch and {pitch = def.pitch} or nil)
 	local dir = vector.direction(pos, target:get_pos())
-	target:add_velocity({x = dir.x * 5, y = 3, z = dir.z * 5})
-	if bc.state(target) and not st.dying and math.random() < 0.35 and not st.v.aff.bleeding then
-		sim.add_affliction(st.v, "bleeding")
-		bc.toast(target, "Teeth tear through to the flesh. You are bleeding.")
-		bc.hint(target, "bleeding")
+	local knock = def.knockback or 5
+	target:add_velocity({x = dir.x * knock, y = def.defensive and 3.5 or 3, z = dir.z * knock})
+	if bc.state(target) and not st.dying then
+		if def.defensive then
+			if math.random() < 0.35 and not st.v.aff.sprain then
+				sim.add_affliction(st.v, "sprain")
+				bc.toast(target, "The impact knocks you off your feet. You have sprained your ankle.")
+			elseif math.random() < 0.25 and not st.v.aff.bleeding then
+				sim.add_affliction(st.v, "bleeding")
+				bc.toast(target, def.wound_text or "A heavy blow opens a gash. You are bleeding.")
+				bc.hint(target, "bleeding")
+			end
+		elseif math.random() < 0.35 and not st.v.aff.bleeding then
+			sim.add_affliction(st.v, "bleeding")
+			bc.toast(target, "Teeth tear through to the flesh. You are bleeding.")
+			bc.hint(target, "bleeding")
+		end
 	end
 end
 
@@ -341,6 +358,23 @@ local function flee_from(self, pos, from, seconds)
 	self.flee_until = core.get_us_time() + (seconds or 6) * 1000000
 end
 
+local function herd_react(self, pos, from, mode)
+	if not self.def.herd then return end
+	local radius = mode == "flee" and 18 or 12
+	for _, obj in ipairs(core.get_objects_inside_radius(pos, radius)) do
+		local mate = obj:get_luaentity()
+		if mate and mate ~= self and mate.def == self.def and not mate.dead then
+			local mpos = obj:get_pos()
+			if mode == "flee" and from then
+				mate.provoked = nil
+				flee_from(mate, mpos, from, 7 + math.random())
+			elseif mode == "charge" and from and vector.distance(mpos, from) <= 16 then
+				mate.provoked = true
+			end
+		end
+	end
+end
+
 local function brain(self, def, pos)
 	local now = core.get_us_time()
 	local player, dist, noticed, by_scent = nearest_player(pos, def.sight * 2.5, def)
@@ -371,6 +405,67 @@ local function brain(self, def, pos)
 			return
 		end
 		self.state, self.speed, self.timer = "idle", 0, 2
+	end
+
+	if def.defensive then
+		if self.state == "chase" and not self.wounded and dist > (def.disengage or 18) then
+			self.provoked = nil
+			self.state, self.speed, self.timer = "idle", 0, 2
+			return
+		end
+		if self.hp < def.hp * (def.flee_hp or 0.3) then
+			self.provoked = nil
+			flee_from(self, pos, ppos, 10)
+			return
+		end
+		if not noticed and not self.provoked then
+			if self.state == "chase" or self.state == "alert" or self.state == "wary" then
+				self.state, self.speed, self.timer = "idle", 0, 2
+			end
+			wander(self, pos)
+			return
+		end
+		local season = bc.season()
+		local st = bc.state(player)
+		local charge_range = (def.rut_charge and season == "Autumn") and def.rut_charge or def.charge_range
+		local toward = core.dir_to_yaw(vector.direction(pos, {x = ppos.x, y = pos.y, z = ppos.z}))
+		local rushed = st and st.sprinting and dist <= charge_range + 5
+		local crowded = dist <= charge_range
+		local first_sight = self.state ~= "alert" and self.state ~= "chase"
+		local held_too_long = self.state == "alert" and dist <= charge_range + 4 and now >= (self.alert_until or 0)
+		local near_campfire = (st and st.clim.near_fire)
+			or core.find_node_near(ppos, 5, {"bc:campfire", "bc:hearth"}) ~= nil
+		local fire_pause = near_campfire and not self.provoked
+		local charge = (self.provoked or rushed or (crowded and not first_sight) or held_too_long) and not fire_pause
+		if charge then
+			if self.state ~= "chase" then
+				bc.sound("bc_growl", pos, 0.7, {pitch = def.pitch or 0.65})
+				if def.lore then bc.learn(player, def.lore) end
+				if def.herd and (crowded or rushed or held_too_long) then herd_react(self, pos, ppos, "charge") end
+			end
+			self.state = "chase"
+			self.yaw = toward
+			if dist <= def.reach then
+				self.speed = 0
+				if bc.clear_line(vector.offset(pos, 0, def.box[5] * 0.8, 0), vector.offset(ppos, 0, 1.3, 0)) then
+					attack(self, def, player, pos)
+				end
+			else
+				self.speed = def.run
+			end
+		else
+			if self.state ~= "alert" then
+				self.alert_until = now + (crowded and 1.2 or (def.watch or 4)) * 1000000
+				if dist <= charge_range + 4 and not fire_pause and (not self.warned_at or now - self.warned_at > 8000000) then
+					self.warned_at = now
+					bc.sound("bc_growl", pos, 0.55, {pitch = def.pitch or 0.65})
+					if def.warn_text then bc.toast(player, def.warn_text) end
+				end
+			end
+			self.state, self.speed = "alert", 0
+			self.yaw = toward
+		end
+		return
 	end
 
 	if not def.predator then
@@ -566,7 +661,20 @@ local function on_punch(self, puncher, _, _, dir, damage)
 	end
 	if dir then self.object:add_velocity({x = dir.x * 3, y = 2, z = dir.z * 3}) end
 	local from = attacker and attacker:get_pos() or (dir and vector.subtract(pos, dir))
-	if def.predator then
+	if def.defensive then
+		local hit_dist = from and vector.distance(pos, from) or 0
+		local stampede = def.herd and from and hit_dist > (def.charge_hit_range or 15)
+		if (self.hp < def.hp * (def.flee_hp or 0.3) or stampede) and from then
+			self.provoked = nil
+			flee_from(self, pos, from, 9)
+			herd_react(self, pos, from, "flee")
+			if def.herd and attacker and attacker:is_player() and def.lore then bc.learn(attacker, def.lore) end
+		else
+			self.provoked = true
+			if from then herd_react(self, pos, from, "charge") end
+			if attacker and attacker:is_player() and def.lore then bc.learn(attacker, def.lore) end
+		end
+	elseif def.predator then
 		self.provoked = true
 		if self.hp < def.hp * 0.4 and from then flee_from(self, pos, from, 10) end
 	elseif from then
@@ -715,6 +823,51 @@ register_animal("deer", {
 	butcher = {{"bc:meat_raw", 10}, {"bc:hide_raw", 3}, {"bc:fat", 2}, {"bc:sinew", 2}, {"bc:bone", 3}, {"bc:antler", 1, 0.5}},
 	biomes = {forest = 1, taiga = 1, grassland = 0.8, snowy_taiga = 0.5, scrubland = 0.3},
 	group = {1, 3}, max = 3,
+})
+register_animal("moose", {
+	label = "Moose", hp = 52, walk = 1.4, run = 7.6, sight = 18,
+	defensive = true, charge_range = 8.5, rut_charge = 10.5, disengage = 18,
+	watch = 4.0, flee_hp = 0.28,
+	damage = 20, reach = 2.4, cooldown = 1.7, knockback = 8, pitch = 0.65, cause = "moose",
+	warn_text = "The moose squares up and lowers its head. Give it room.",
+	wound_text = "Antlers catch you on the charge. You are bleeding.",
+	lore = "moose_space",
+	crepuscular = true,
+	seasons = {Spring = 1.0, Summer = 1.0, Autumn = 1.35, Winter = 0.85},
+	seasonal_habitat = {
+		Spring = {open = 0.45, cover = 1.15, water = 1.10},
+		Summer = {open = 0.40, cover = 1.00, water = 1.40},
+		Autumn = {open = 0.65, cover = 1.25, water = 0.70},
+		Winter = {open = 0.20, cover = 1.85, conifer = 0.45},
+	},
+	recovery = 24,
+	box = {-0.48, 0, -0.48, 0.48, 1.75, 0.48},
+	target_box = {-0.38, 0, -0.84, 0.38, 1.86, 1.24},
+	butcher = {{"bc:meat_raw", 18}, {"bc:hide_raw", 5}, {"bc:fat", 3}, {"bc:sinew", 3}, {"bc:bone", 5}, {"bc:antler", 2}},
+	biomes = {taiga = 0.35, forest = 0.25, snowy_taiga = 0.30, tundra = 0.12},
+	group = {1, 1}, max = 1,
+})
+register_animal("bison", {
+	label = "Bison", hp = 60, walk = 1.3, run = 7.4, sight = 20,
+	defensive = true, herd = true, charge_range = 8.0, charge_hit_range = 15,
+	disengage = 18, watch = 5.0, flee_hp = 0.30,
+	damage = 24, reach = 2.5, cooldown = 1.8, knockback = 9, pitch = 0.55, cause = "bison",
+	warn_text = "The bison plants its hooves and stares you down.",
+	wound_text = "A horn catches you on the charge. You are bleeding.",
+	lore = "bison_herd",
+	seasons = {Spring = 1.05, Summer = 1.10, Autumn = 1.05, Winter = 0.85},
+	seasonal_habitat = {
+		Spring = {open = 1.60, cover = 0.15, browse = 0.60},
+		Summer = {open = 1.65, cover = 0.15, browse = 0.60},
+		Autumn = {open = 1.50, cover = 0.25, browse = 0.45},
+		Winter = {open = 1.20, cover = 0.40, browse = 0.35},
+	},
+	recovery = 24,
+	box = {-0.54, 0, -0.54, 0.54, 1.75, 0.54},
+	target_box = {-0.45, 0, -0.92, 0.45, 1.78, 1.08},
+	butcher = {{"bc:meat_raw", 20}, {"bc:hide_raw", 6}, {"bc:fat", 6}, {"bc:sinew", 4}, {"bc:bone", 5}},
+	biomes = {grassland = 0.45, scrubland = 0.30},
+	group = {2, 3}, max = 3,
 })
 register_animal("wolf", {
 	label = "Wolf", hp = 18, walk = 1.6, run = 7.2, sight = 20, predator = true, howl = true,
