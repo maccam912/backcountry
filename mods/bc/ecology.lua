@@ -88,6 +88,8 @@ end
 local tracks = {
 	rabbit = {"Rabbit bounds", "The long hind feet land ahead of two small forefeet."},
 	deer = {"Deer slots", "Two pointed halves press together in each print."},
+	moose = {"Moose slots", "Long, splayed hooves sink deep, with two dewclaws pressed behind."},
+	bison = {"Bison tracks", "Broad, rounded hooves churn wide, heavy prints across open ground."},
 	grouse = {"Grouse steps", "Three long toes spread from a light, narrow heel."},
 	wolf = {"Wolf pads", "Four toes and a compact pad leave a straight trail."},
 	bear = {"Bear prints", "Five toes spread across the edge of a broad, heavy pad."},
@@ -96,7 +98,7 @@ for animal, sign in pairs(tracks) do
 	bc.lore["track_" .. animal] = {sign[1], sign[2] .. " The sharpest edges are the freshest."}
 end
 bc.lore.all_tracks = {"An eye for tracks",
-	"Rabbit, grouse, deer, wolf and bear. You have read the tracks of every animal in this country."}
+	"Rabbit, grouse, deer, moose, bison, wolf and bear. You have read the tracks of every animal in this country."}
 
 local occupied = {}
 local print_ring = {refs = {}, next = 1, max = 160}
@@ -190,6 +192,8 @@ core.register_entity("bc:trail_print", {
 -- Trees and leaves carry these sounds; a ridge or a cabin wall blocks them.
 local game_sounds = {
 	deer = {range = 32, text = "Hoofsteps", sound = "bc_step_dirt"},
+	moose = {range = 40, text = "Heavy crashing steps", sound = "bc_step_dirt"},
+	bison = {range = 42, text = "Heavy hooves", sound = "bc_step_dirt"},
 	rabbit = {range = 16, text = "A light scuffle", sound = "bc_step_grass"},
 	grouse = {range = 16, text = "A scratching rustle", sound = "bc_dig_leaves"},
 }
@@ -206,12 +210,13 @@ function bc.hunt.game_sound(pos, muffled)
 	local now = core.get_us_time()
 	local ear = vector.offset(pos, 0, 1.3, 0)
 	local best, source, best_level
-	for _, obj in ipairs(core.get_objects_inside_radius(pos, 32)) do
+	for _, obj in ipairs(core.get_objects_inside_radius(pos, 42)) do
 		local e = obj:get_luaentity()
 		local call = e and e.def and game_sounds[e.def.name]
 		if call and not e.dead and e.rustled_at and now - e.rustled_at < 1200000 then
 			local at = obj:get_pos()
-			local range = call.range * (e.state == "flee" and 1 or 0.8) * (muffled and 0.65 or 1)
+			local loud = e.state == "flee" or e.state == "chase"
+			local range = call.range * (loud and 1 or 0.8) * (muffled and 0.65 or 1)
 			local level = 1 - vector.distance(pos, at) / range
 			if level > (best_level or 0) and carries_sound(ear, vector.offset(at, 0, 0.3, 0)) then
 				best, source, best_level = call, at, level
@@ -240,7 +245,7 @@ local function listen(player)
 	local call, at = bc.hunt.game_sound(pos, muffled)
 	if not call then return end
 	st.next_game_sound = now + 12000000
-	bc.sound(call.sound, at, 0.6, {to_player = st.name, max_hear_distance = 32})
+	bc.sound(call.sound, at, 0.6, {to_player = st.name, max_hear_distance = call.range})
 	local direction = vector.subtract(at, pos)
 	bc.toast(player, call.text .. " " .. relative_bearing(player, direction) .. " (" .. bc.compass(direction) .. ").")
 end

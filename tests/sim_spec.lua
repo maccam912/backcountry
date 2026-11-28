@@ -366,6 +366,17 @@ test("seasonal habitat weights shift deer from open browse to sheltered winter c
 	check(sim.habitat_weight(nil, clearing) == 1 and sim.habitat_weight(winter_pref, nil) == 1)
 end)
 
+test("moose favor wet wooded habitat while bison favor open browse", function()
+	local moose_summer = {open = 0.40, cover = 1.00, water = 1.40}
+	local bison_summer = {open = 1.65, cover = 0.15, browse = 0.60}
+	local riverbank_woods = {cover = 0.85, browse = 0.3, water = 1.0}
+	local dry_woods = {cover = 0.85, browse = 0.3, water = 0.0}
+	local open_plains = {cover = 0.0, browse = 0.9, water = 0.0}
+	check(sim.habitat_weight(moose_summer, riverbank_woods) > sim.habitat_weight(moose_summer, dry_woods) * 2)
+	check(sim.habitat_weight(moose_summer, riverbank_woods) > sim.habitat_weight(moose_summer, open_plains) * 4)
+	check(sim.habitat_weight(bison_summer, open_plains) > sim.habitat_weight(bison_summer, dry_woods) * 5)
+end)
+
 print("whole runs")
 -- A scripted survivor: a full "match" played through the rules with no engine.
 local function survivor(days, careful, seed)
