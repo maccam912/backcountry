@@ -78,6 +78,8 @@ bc.lore = {
 	striker = {"Flint and pyrite", "Sparks from flint on pyrite light tinder far more easily than a drill."},
 	wind_scent = {"Scent on the wind", "The animal bolted before it could have seen you. The wind was at your back, carrying your scent. Approach with the wind in your face."},
 	fire_wolves = {"Wolves and fire", "The wolf wanted to come closer and would not. They fear flame: a campfire, or a burning torch in the hand."},
+	winter_deer = {"Winter cover", "In winter deer leave open flats and gather under sheltering trees, especially pines. Follow their tracks into the timber."},
+	winter_wolves = {"Winter wolves", "Hard winters make wolves bolder, even by day. Keep a fire at camp and carry a torch through the woods."},
 	small_shelter = {"A snug shelter", "You slept in a small room where the air stayed milder than it was outside."},
 	smoke = {"Smoking", "Meat on a rack near a burning fire dried in less than half the time."},
 	cold_keeps = {"Cold keeps food", "Food barely spoils when the air is near freezing, and rots within a day in the heat."},
@@ -291,7 +293,7 @@ Through ice, chop a hole with a hatchet first.]]},
 	{"Hunting", [[
 <big><b>Hunting</b></big>
 
-Look along the edge of woods and open ground. Deer and rabbits move most around dawn and dusk. Grouse are easier to find by day.
+Look along the edge of woods and open ground. Deer and rabbits move most around dawn and dusk, feeding in clearings and meadows through spring and summer before pulling into sheltered timber for winter. Grouse are easier to find by day and hold to woodland cover in cold weather.
 
 <b>Sneak and stand still</b> for a few seconds. Hoofsteps or a rustle can give away a moving animal in the brush. Wind and rain shorten earshot. Right-click prints to read their age and direction. Fresh walking tracks are worth following.
 
@@ -303,7 +305,7 @@ An animal wounded by an arrow or spear bleeds until it goes down. Look for red d
 
 Right-click the carcass with a knife or sharp stone. The first cut returns meat and any arrows. A grouse gives one portion, a rabbit two and a deer ten. Cook each portion over a fire for 500 kcal. After a successful hunt, try another stretch of woods. Small game returns after a few hours. Deer take about half a day.
 
-<b>Wolves</b> hunt at night, and by day if you are weak or smell of fresh meat. <b>Bears</b> are more active in autumn and seldom seen in winter. Give them room.
+<b>Wolves</b> hunt at night, and by day if you are weak, smell of fresh meat, or cross them too closely in winter. <b>Bears</b> are more active in autumn and seldom seen in winter. Give them room.
 
 For a return trip, build a <b>stone food cache</b> from a woven basket and three rocks. A scavenger can take a portion from an unattended outdoor basket. Tooth marks on the rim tell you what went missing. An awake camper nearby or a closed shelter protects an open basket. Food in a cache still spoils. Dry meat on a rack for longer storage.]]},
 	{"Injury and illness", [[
@@ -326,6 +328,8 @@ Nights are colder than days, more so under clear skies and in dry country. High 
 Weather comes through in fronts: cloud, then rain or snow, sometimes storm. Storms bring wind, and wind is what makes cold dangerous.
 
 The top right of the screen names the sky and the wind, and where the wind is from. Hunters and fire-makers both care about that.
+
+Wildlife shifts with the year too: deer and small game pull from open meadows into sheltered woods for winter, while bears grow scarce and wolves grow bolder.
 
 Food spoils fast in heat and hardly at all near freezing.]]},
 	{"Surviving together", [[

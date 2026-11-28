@@ -1,5 +1,5 @@
 return function(player, check)
-	local deer, rabbit, grouse, bear = bc.animals.deer, bc.animals.rabbit, bc.animals.grouse, bc.animals.bear
+	local deer, rabbit, grouse, wolf, bear = bc.animals.deer, bc.animals.rabbit, bc.animals.grouse, bc.animals.wolf, bc.animals.bear
 	local activity = bc.wildlife_activity
 	check(activity(deer, 0.25, "Summer") > activity(deer, 0.5, "Summer")
 		and activity(rabbit, 0.75, "Winter") > activity(rabbit, 0.5, "Winter"),
@@ -7,16 +7,20 @@ return function(player, check)
 	check(activity(grouse, 0.5, "Winter") > activity(grouse, 0.05, "Winter")
 		and activity(bear, 0.5, "Autumn") > activity(bear, 0.5, "Summer")
 		and activity(bear, 0.5, "Winter") < 0.1, "daylight and seasonal wildlife activity lost")
+	check(activity(deer, 0.5, "Autumn") > activity(deer, 0.5, "Summer")
+		and activity(wolf, 0.5, "Winter") > activity(wolf, 0.5, "Summer")
+		and activity(grouse, 0.5, "Spring") > activity(grouse, 0.5, "Summer"),
+		"seasonal wildlife activity curve missing for deer, wolves or grouse")
 
 	local saved = player:get_pos()
 	local yaw, pitch = player:get_look_horizontal(), player:get_look_vertical()
-	local wind, tod = bc.weather.wind, core.get_timeofday()
+	local wind, tod, clock0 = bc.weather.wind, core.get_timeofday(), bc.clock
 	bc.weather.wind = 0
 	core.set_timeofday(0.5)
 	-- An isolated strip above the landscape, with a canopy at the far end.
 	local floor = vector.offset(vector.round(saved), 0, 88, 0)
-	local function at(x, y) return vector.offset(floor, x, y, 0) end
-	core.get_voxel_manip(at(-40, -2), at(60, 19))
+	local function at(x, y, z) return vector.offset(floor, x, y, z or 0) end
+	core.get_voxel_manip(at(-40, -2, -6), at(60, 19, 44))
 	for x = 0, 30 do
 		core.set_node(at(x, 0), {name = "bc:dirt_grass"})
 		for y = 1, 3 do core.set_node(at(x, y), {name = "air"}) end
@@ -97,9 +101,10 @@ return function(player, check)
 
 	local obj = bc.spawn_animal("deer", at(10, 0.5))
 	local animal = obj:get_luaentity()
-	local function think()
-		animal.think = 0
-		animal:on_step(0.45)
+	local function think(entity)
+		entity = entity or animal
+		entity.think = 0
+		entity:on_step(0.45)
 	end
 	think()
 	check(animal.state == "alert" and animal.speed == 0 and core.yaw_to_dir(animal.yaw).x < -0.99,
@@ -118,9 +123,197 @@ return function(player, check)
 	check(animal.state == "flee" and animal.flee_until > core.get_us_time(), "approaching closely did not spook deer")
 	obj:remove()
 
+	-- Seasonal habitat shifts: build a conifer grove beside an open grassy clearing,
+	-- plus a player log cabin and an oak grove on a parallel elevated strip.
+	local z0 = 30
+	core.get_voxel_manip(at(-20, -2, z0 - 11), at(48, 19, z0 + 11))
+	for x = -16, 44 do
+		for z = z0 - 9, z0 + 9 do
+			core.set_node(at(x, 0, z), {name = "bc:dirt_grass"})
+			for y = 1, 11 do core.set_node(at(x, y, z), {name = "air"}) end
+		end
+	end
+	for _, tx in ipairs({-12, -8, -5}) do
+		for y = 1, 7 do core.set_node(at(tx, y, z0 - 2), {name = "bc:pine_tree"}) end
+		for dx = -2, 2 do for dz = -2, 2 do
+			for y = 4, 7 do
+				if math.abs(dx) + math.abs(dz) <= 3 then
+					core.set_node(at(tx + dx, y, z0 - 2 + dz), {name = "bc:pine_leaves"})
+				end
+			end
+		end end
+	end
+	for x = 5, 13 do
+		for z = z0 - 3, z0 + 3 do
+			if (x + z) % 2 == 0 then core.set_node(at(x, 1, z), {name = "bc:grass_tuft"}) end
+		end
+	end
+	-- A player-built log shelter must not count as natural forest cover.
+	for x = 23, 27 do
+		for z = z0 - 2, z0 + 2 do
+			core.set_node(at(x, 3, z), {name = "bc:oak_trunk"})
+		end
+	end
+	for y = 1, 4 do core.set_node(at(39, y, z0 - 2), {name = "bc:oak_tree"}) end
+	for dx = -2, 2 do for dz = -2, 2 do
+		for y = 4, 6 do core.set_node(at(39 + dx, y, z0 - 2 + dz), {name = "bc:oak_leaves"}) end
+	end end
+
+	local cover_spot = at(-8, 0.6, z0)
+	local open_spot = at(9, 0.6, z0)
+	local cabin_spot = at(25, 0.6, z0)
+	local oak_spot = at(39, 0.6, z0)
+
+	local h_cover = bc.wildlife_habitat(cover_spot)
+	local h_open = bc.wildlife_habitat(open_spot)
+	local h_cabin = bc.wildlife_habitat(cabin_spot)
+	local h_oak = bc.wildlife_habitat(oak_spot)
+	check(h_cover.cover >= 0.7 and h_cover.conifer >= 0.5, "conifer grove did not register as sheltered cover")
+	check(h_open.cover == 0 and h_open.browse >= 0.7, "grassy clearing did not register as open browse")
+	check(h_cabin.cover == 0, "player-built logs counted as wild forest cover")
+	check(h_oak.cover >= 0.7 and h_oak.oak >= 0.5, "oak grove did not register oak canopy")
+
+	local summer_open = bc.wildlife_spawn_weight(deer, open_spot, 0.5, "Summer")
+	local summer_cover = bc.wildlife_spawn_weight(deer, cover_spot, 0.5, "Summer")
+	local winter_open = bc.wildlife_spawn_weight(deer, open_spot, 0.5, "Winter")
+	local winter_cover = bc.wildlife_spawn_weight(deer, cover_spot, 0.5, "Winter")
+	check(summer_open > summer_cover * 2, "summer deer did not favor open feeding ground over woods")
+	check(winter_cover > winter_open * 5 and winter_cover > summer_cover * 2,
+		"winter deer did not shift into sheltered cover")
+	check(winter_open > 0.05, "winter open ground zeroed out deer completely")
+	check(bc.wildlife_habitat_weight(deer, h_oak, "Autumn") > bc.wildlife_habitat_weight(deer, h_oak, "Summer"),
+		"autumn deer did not favor oak cover more than summer")
+	local winter_prey = winter_open + bc.wildlife_spawn_weight(rabbit, open_spot, 0.5, "Winter")
+		+ bc.wildlife_spawn_weight(grouse, open_spot, 0.5, "Winter")
+	local winter_woods_prey = winter_cover + bc.wildlife_spawn_weight(rabbit, cover_spot, 0.5, "Winter")
+		+ bc.wildlife_spawn_weight(grouse, cover_spot, 0.5, "Winter")
+	check(winter_prey > 0.5 and winter_woods_prey > 2.0, "winter prey became unavailable")
+
+	-- Winter yarding: deer under sheltered cover spawn in small groups of 2-3.
+	local st = bc.state(player)
+	local saved_born = st.p.born
+	local summer_clock = 12
+	local winter_clock = math.floor(bc.year_len * 0.625) * 24 + 12
+	check(bc.sim.season(summer_clock / 24, bc.year_len) == "Summer"
+		and bc.sim.season(winter_clock / 24, bc.year_len) == "Winter", "test season clocks mismatched")
+	bc.clock = winter_clock
+	st.p.born = winter_clock -- keep predator grace active so the deterministic roll selects deer
+	player:set_pos(at(22, 0.5, z0))
+	player:set_look_horizontal(-math.pi / 2) -- facing east; pine cover at x=-7 is 29 nodes behind
+	local yard_random = math.random
+	local first_call = true
+	math.random = function(minimum)
+		if first_call then
+			first_call = false
+			return 0.5 -- angle = pi (west toward pine cover)
+		end
+		return minimum or 0
+	end
+	local ok, err = pcall(bc.populate_wildlife, player, {player})
+	math.random = yard_random
+	st.p.born = saved_born
+	assert(ok, err)
+	local yard = {}
+	for _, ref in ipairs(core.get_objects_inside_radius(cover_spot, 6)) do
+		local e = ref:get_luaentity()
+		if e and e.def and e.def.name == "deer" then yard[#yard + 1] = ref end
+	end
+	check(#yard >= 2, "winter deer under sheltered cover did not yard in a small group")
+	for _, ref in ipairs(yard) do ref:remove() end
+
+	-- Seasonal wandering: on the forest edge, deer steer into browse in summer and cover in winter.
+	player:set_pos(at(58, 0.5, 0)) -- beyond def.sight * 2.5 from (0, 0.5, z0)
+	local border = at(0, 0.5, z0)
+	local function sample_wander(clock_val)
+		bc.clock = clock_val
+		local ref = bc.spawn_animal("deer", border)
+		local ent = ref:get_luaentity()
+		local to_open, to_cover = 0, 0
+		for _ = 1, 60 do
+			ref:set_pos(border)
+			ent.state, ent.speed, ent.timer = "idle", 0, 0
+			think(ent)
+			local dir = core.yaw_to_dir(ent.yaw)
+			if dir.x > 0.2 then to_open = to_open + 1
+			elseif dir.x < -0.2 then to_cover = to_cover + 1 end
+		end
+		ref:remove()
+		return to_open, to_cover
+	end
+	local sum_open, sum_cover = sample_wander(summer_clock)
+	local win_open, win_cover = sample_wander(winter_clock)
+	check(sum_open > sum_cover and win_cover > win_open * 2,
+		string.format("deer wandering did not shift with seasons (summer %d/%d, winter %d/%d)",
+			sum_open, sum_cover, win_cover, win_open))
+
+	-- Discoverability: winter deer tracks & sightings under cover, and winter wolf boldness.
+	local saved_notes = table.copy(st.p.notes)
+	local saved_cond, saved_scent, saved_fire = st.v.condition, st.scent, st.clim.near_fire
+	local saved_wield = player:get_wielded_item()
+	st.p.notes.winter_deer = nil
+	st.p.notes.winter_wolves = nil
+	st.p.notes.fire_wolves = nil
+
+	bc.clock = summer_clock
+	local dref = bc.spawn_animal("deer", cover_spot)
+	local dent = dref:get_luaentity()
+	bc.leave_print(dent, vector.offset(cover_spot, -2, 0, 0), cover_spot)
+	local sprint_summer = dent.prints and dent.prints[#dent.prints]
+	if check(sprint_summer, "deer left no print in cover for seasonal check") then
+		sprint_summer:get_luaentity():on_rightclick(player)
+		check(not st.p.notes.winter_deer, "summer deer tracks unlocked winter cover discovery")
+		sprint_summer:remove()
+	end
+	bc.clock = winter_clock
+	dent.last_print = nil
+	bc.leave_print(dent, vector.offset(cover_spot, -2, 0, 0), cover_spot)
+	local sprint_winter = dent.prints and dent.prints[#dent.prints]
+	if check(sprint_winter, "winter deer left no print in cover") then
+		sprint_winter:get_luaentity():on_rightclick(player)
+		check(st.p.notes.winter_deer, "inspecting winter deer tracks in cover did not unlock journal discovery")
+		sprint_winter:remove()
+	end
+	st.p.notes.winter_deer = nil
+	player:set_pos(at(-1, 0.5, z0))
+	player:set_look_horizontal(math.pi / 2)
+	dref:set_pos(cover_spot)
+	think(dent)
+	check(st.p.notes.winter_deer, "sighting a deer under winter cover did not unlock journal discovery")
+	dref:remove()
+
+	st.v.condition, st.scent, st.clim.near_fire = 100, nil, false
+	player:set_wielded_item(ItemStack(""))
+	player:set_pos(at(0, 0.5, z0))
+	local wref = bc.spawn_animal("wolf", at(9, 0.5, z0))
+	local went = wref:get_luaentity()
+	bc.clock = summer_clock
+	think(went)
+	check(went.state == "wary" and not st.p.notes.winter_wolves,
+		"wolf attacked a healthy player at 9m in summer daylight")
+	bc.clock = winter_clock
+	wref:set_pos(at(9, 0.5, z0))
+	think(went)
+	check(went.state == "chase" and st.p.notes.winter_wolves,
+		"winter wolf did not grow bolder in daylight or unlock discovery")
+	player:set_wielded_item(ItemStack("bc:torch"))
+	wref:set_pos(at(9, 0.5, z0))
+	think(went)
+	check(went.state == "wary" and st.p.notes.fire_wolves,
+		"torch did not deter a bold winter wolf")
+	wref:remove()
+
+	for x = -16, 44 do
+		for z = z0 - 9, z0 + 9 do
+			for y = 0, 8 do core.remove_node(at(x, y, z)) end
+		end
+	end
+	st.p.notes = saved_notes
+	st.v.condition, st.scent, st.clim.near_fire = saved_cond, saved_scent, saved_fire
+	player:set_wielded_item(saved_wield)
 	player:set_pos(saved)
 	player:set_look_horizontal(yaw)
 	player:set_look_vertical(pitch)
 	bc.weather.wind = wind
+	bc.clock = clock0
 	core.set_timeofday(tod)
 end
